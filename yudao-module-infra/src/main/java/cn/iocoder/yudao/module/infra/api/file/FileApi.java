@@ -9,6 +9,9 @@ import jakarta.validation.constraints.NotEmpty;
  */
 public interface FileApi {
 
+    String SCHEME_SHARE_IMAGE_DIRECTORY = "caiyi-scheme-shares";
+    String REPORT_SHARE_IMAGE_DIRECTORY = "caiyi-report-shares";
+
     /**
      * 保存文件，并返回文件的访问路径
      *

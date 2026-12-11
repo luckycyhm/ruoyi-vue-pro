@@ -46,6 +46,10 @@ public interface MemberUserService {
      */
     MemberUserDO createUserIfAbsent(@Mobile String mobile, String registerIp, Integer terminal);
 
+    record UserCreation(MemberUserDO user, boolean created) {}
+
+    UserCreation createUserIfAbsentWithResult(@Mobile String mobile, String registerIp, Integer terminal);
+
     /**
      * 创建用户
      * 目的：三方登录时，如果未绑定用户时，自动创建对应用户

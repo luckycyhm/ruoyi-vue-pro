@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.member.service.auth;
 
 import cn.hutool.core.lang.Assert;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.enums.TerminalEnum;
 import cn.iocoder.yudao.framework.common.enums.UserTypeEnum;
@@ -9,6 +10,7 @@ import cn.iocoder.yudao.framework.common.util.servlet.ServletUtils;
 import cn.iocoder.yudao.module.member.controller.app.auth.vo.*;
 import cn.iocoder.yudao.module.member.convert.auth.AuthConvert;
 import cn.iocoder.yudao.module.member.dal.dataobject.user.MemberUserDO;
+import cn.iocoder.yudao.module.member.dal.mysql.user.MemberUserMapper;
 import cn.iocoder.yudao.module.member.service.user.MemberUserService;
 import cn.iocoder.yudao.module.system.api.logger.LoginLogApi;
 import cn.iocoder.yudao.module.system.api.logger.dto.LoginLogCreateReqDTO;
@@ -16,6 +18,7 @@ import cn.iocoder.yudao.framework.common.biz.system.oauth2.OAuth2TokenCommonApi;
 import cn.iocoder.yudao.framework.common.biz.system.oauth2.dto.OAuth2AccessTokenCreateReqDTO;
 import cn.iocoder.yudao.framework.common.biz.system.oauth2.dto.OAuth2AccessTokenRespDTO;
 import cn.iocoder.yudao.module.system.api.sms.SmsCodeApi;
+import cn.iocoder.yudao.module.system.api.sms.dto.code.SmsCodeUseReqDTO;
 import cn.iocoder.yudao.module.system.api.social.SocialClientApi;
 import cn.iocoder.yudao.module.system.api.social.SocialUserApi;
 import cn.iocoder.yudao.module.system.api.social.dto.SocialUserBindReqDTO;
@@ -28,6 +31,7 @@ import cn.iocoder.yudao.module.system.enums.sms.SmsSceneEnum;
 import cn.iocoder.yudao.module.system.enums.social.SocialTypeEnum;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -49,6 +53,10 @@ public class MemberAuthServiceImpl implements MemberAuthService {
 
     @Resource
     private MemberUserService userService;
+    @Resource
+    private MemberUserMapper memberUserMapper;
+    @Resource
+    private PasswordEncoder passwordEncoder;
     @Resource
     private SmsCodeApi smsCodeApi;
     @Resource
@@ -79,12 +87,18 @@ public class MemberAuthServiceImpl implements MemberAuthService {
     @Override
     @Transactional
     public AppAuthLoginRespVO smsLogin(AppAuthSmsLoginReqVO reqVO) {
+        return smsLoginWithCreation(reqVO).session();
+    }
+
+    @Override
+    @Transactional
+    public SmsLoginResult smsLoginWithCreation(AppAuthSmsLoginReqVO reqVO) {
         // 校验验证码
         String userIp = getClientIP();
         smsCodeApi.useSmsCode(AuthConvert.INSTANCE.convert(reqVO, SmsSceneEnum.MEMBER_LOGIN.getScene(), userIp));
 
-        // 获得获得注册用户
-        MemberUserDO user = userService.createUserIfAbsent(reqVO.getMobile(), userIp, getTerminal());
+        var creation = userService.createUserIfAbsentWithResult(reqVO.getMobile(), userIp, getTerminal());
+        MemberUserDO user = creation.user();
         Assert.notNull(user, "获取用户失败，结果为空");
 
         // 校验是否禁用
@@ -98,7 +112,36 @@ public class MemberAuthServiceImpl implements MemberAuthService {
         }
 
         // 创建 Token 令牌，记录登录日志
-        return createTokenAfterLoginSuccess(user, reqVO.getMobile(), LoginLogTypeEnum.LOGIN_SMS, openid);
+        return new SmsLoginResult(
+                createTokenAfterLoginSuccess(user, reqVO.getMobile(), LoginLogTypeEnum.LOGIN_SMS, openid), creation.created());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AppAuthLoginRespVO register(AppAuthRegisterReqVO reqVO) {
+        // 校验验证码：注册与短信登录共用 MEMBER_LOGIN 场景，与原版 send-sms-code(scene=1) 一致
+        String userIp = getClientIP();
+        smsCodeApi.useSmsCode(new SmsCodeUseReqDTO().setMobile(reqVO.getMobile()).setCode(reqVO.getCode())
+                .setScene(SmsSceneEnum.MEMBER_LOGIN.getScene()).setUsedIp(userIp));
+
+        // 已注册手机号不再走注册，避免「注册」被底座静默当成一次登录
+        if (userService.getUserByMobile(reqVO.getMobile()) != null) {
+            throw exception(AUTH_MOBILE_USED);
+        }
+
+        // 建号：底座会生成随机密码与随机昵称，下面用注册表单提交的值覆盖
+        MemberUserDO user = userService.createUserIfAbsent(reqVO.getMobile(), userIp, getTerminal());
+        Assert.notNull(user, "获取用户失败，结果为空");
+        MemberUserDO update = new MemberUserDO().setId(user.getId());
+        update.setPassword(passwordEncoder.encode(reqVO.getPassword()));
+        if (StrUtil.isNotBlank(reqVO.getNickname())) {
+            update.setNickname(reqVO.getNickname());
+        }
+        memberUserMapper.updateById(update);
+        user = memberUserMapper.selectById(user.getId());
+
+        // 创建 Token 令牌，记录登录日志（内部会统一校验用户状态）
+        return createTokenAfterLoginSuccess(user, reqVO.getMobile(), LoginLogTypeEnum.LOGIN_SMS, null);
     }
 
     @Override
@@ -169,9 +212,10 @@ public class MemberAuthServiceImpl implements MemberAuthService {
     }
 
     private void validateUserStatus(MemberUserDO user, String mobile, LoginLogTypeEnum logType) {
-        if (CommonStatusEnum.isDisable(user.getStatus())) {
+        boolean closed = Objects.equals(user.getStatus(), MemberUserDO.STATUS_CLOSED);
+        if (closed || CommonStatusEnum.isDisable(user.getStatus())) {
             createLoginLog(user.getId(), mobile, logType, LoginResultEnum.USER_DISABLED);
-            throw exception(AUTH_LOGIN_USER_DISABLED);
+            throw exception(closed ? AUTH_LOGIN_USER_CLOSED : AUTH_LOGIN_USER_DISABLED);
         }
     }
 

@@ -79,13 +79,17 @@ public class MemberUserServiceImpl implements MemberUserService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public MemberUserDO createUserIfAbsent(String mobile, String registerIp, Integer terminal) {
-        // 用户已经存在
+        return createUserIfAbsentWithResult(mobile, registerIp, terminal).user();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public UserCreation createUserIfAbsentWithResult(String mobile, String registerIp, Integer terminal) {
         MemberUserDO user = memberUserMapper.selectByMobile(mobile);
         if (user != null) {
-            return user;
+            return new UserCreation(user, false);
         }
-        // 用户不存在，则进行创建
-        return createUser(mobile, null, null, registerIp, terminal);
+        return new UserCreation(createUser(mobile, null, null, registerIp, terminal), true);
     }
 
     @Override
@@ -214,6 +218,10 @@ public class MemberUserServiceImpl implements MemberUserService {
         // 更新密码
         memberUserMapper.updateById(MemberUserDO.builder().id(user.getId())
                 .password(passwordEncoder.encode(reqVO.getPassword())).build());
+
+        // 密码已变更：撤销该会员的全部访问令牌与刷新令牌，避免他人持有的旧会话继续可用。
+        // 复用 updateUser 禁用账号时的同一机制；重置密码本身不要求登录，故不保留当前会话。
+        oauth2TokenApi.removeAccessToken(user.getId(), UserTypeEnum.MEMBER.getValue());
     }
 
     private MemberUserDO validateUserExists(String mobile) {

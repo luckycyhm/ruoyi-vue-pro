@@ -36,6 +36,20 @@ public interface MemberAuthService {
      */
     AppAuthLoginRespVO smsLogin(@Valid AppAuthSmsLoginReqVO reqVO);
 
+    record SmsLoginResult(AppAuthLoginRespVO session, boolean created) {}
+
+    SmsLoginResult smsLoginWithCreation(@Valid AppAuthSmsLoginReqVO reqVO);
+
+    /**
+     * 手机号 + 验证码 + 密码注册，成功后直接签发会话。
+     *
+     * 对应原版三步注册的提交动作；验证码与短信登录共用 MEMBER_LOGIN 场景（原版 send-sms-code 也是 scene=1）。
+     *
+     * @param reqVO 注册信息
+     * @return 注册并登录结果
+     */
+    AppAuthLoginRespVO register(@Valid AppAuthRegisterReqVO reqVO);
+
     /**
      * 社交登录，使用 code 授权码
      *

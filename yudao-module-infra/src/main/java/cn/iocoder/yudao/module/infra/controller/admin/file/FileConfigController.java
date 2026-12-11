@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.infra.controller.admin.file;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.framework.apilog.core.annotation.ApiAccessLog;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.infra.controller.admin.file.vo.config.FileConfigPageReqVO;
@@ -31,6 +32,7 @@ public class FileConfigController {
     private FileConfigService fileConfigService;
 
     @PostMapping("/create")
+    @ApiAccessLog(sanitizeKeys = {"accessKey", "accessSecret", "secretKey"})
     @Operation(summary = "创建文件配置")
     @PreAuthorize("@ss.hasPermission('infra:file-config:create')")
     public CommonResult<Long> createFileConfig(@Valid @RequestBody FileConfigSaveReqVO createReqVO) {
@@ -38,6 +40,7 @@ public class FileConfigController {
     }
 
     @PutMapping("/update")
+    @ApiAccessLog(sanitizeKeys = {"accessKey", "accessSecret", "secretKey"})
     @Operation(summary = "更新文件配置")
     @PreAuthorize("@ss.hasPermission('infra:file-config:update')")
     public CommonResult<Boolean> updateFileConfig(@Valid @RequestBody FileConfigSaveReqVO updateReqVO) {
@@ -72,6 +75,7 @@ public class FileConfigController {
     }
 
     @GetMapping("/get")
+    @ApiAccessLog(sanitizeKeys = {"accessKey", "accessSecret", "secretKey"})
     @Operation(summary = "获得文件配置")
     @Parameter(name = "id", description = "编号", required = true, example = "1024")
     @PreAuthorize("@ss.hasPermission('infra:file-config:query')")
@@ -81,6 +85,7 @@ public class FileConfigController {
     }
 
     @GetMapping("/page")
+    @ApiAccessLog(sanitizeKeys = {"accessKey", "accessSecret", "secretKey"})
     @Operation(summary = "获得文件配置分页")
     @PreAuthorize("@ss.hasPermission('infra:file-config:query')")
     public CommonResult<PageResult<FileConfigRespVO>> getFileConfigPage(@Valid FileConfigPageReqVO pageVO) {

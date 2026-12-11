@@ -34,6 +34,8 @@ import java.util.List;
 @AllArgsConstructor
 public class MemberUserDO extends TenantBaseDO {
 
+    public static final int STATUS_CLOSED = 2;
+
     // ========== 账号信息 ==========
 
     /**

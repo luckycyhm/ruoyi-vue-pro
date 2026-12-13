@@ -22,6 +22,21 @@ public class PayOrderRespDTO {
      */
     private Integer status;
 
+    /** 仅在渠道明确确认无收款关单时写入。调用失败也可能返回 CLOSED。 */
+    @lombok.Setter(lombok.AccessLevel.NONE)
+    private boolean unpaidClosureConfirmed;
+
+    public PayOrderRespDTO confirmUnpaidClosure(boolean acknowledged) {
+        unpaidClosureConfirmed = acknowledged && PayOrderStatusEnum.isClosed(status)
+                && successTime == null && channelErrorCode == null && channelErrorMsg == null
+                && outTradeNo != null && !outTradeNo.isBlank();
+        return this;
+    }
+
+    public boolean confirmsUnpaidClosureOf(String expectedNo) {
+        return unpaidClosureConfirmed && outTradeNo.equals(expectedNo);
+    }
+
     /**
      * 外部订单号
      *

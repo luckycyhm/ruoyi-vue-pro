@@ -15,7 +15,6 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.Map;
 
-import static cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString;
 
 /**
  * 支付客户端的抽象类，提供模板方法，减少子类的冗余代码
@@ -92,8 +91,7 @@ public abstract class AbstractPayClient<Config extends PayClientConfig> implemen
             throw ex;
         } catch (Throwable ex) {
             // 系统异常，则包装成 PayException 异常抛出
-            log.error("[unifiedOrder][客户端({}) request({}) 发起支付异常]",
-                    getId(), toJsonString(reqDTO), ex);
+            log.error("[unifiedOrder][客户端({}) 发起支付异常，异常类型({})]", getId(), ex.getClass().getSimpleName());
             throw buildPayException(ex);
         }
         return resp;
@@ -109,8 +107,7 @@ public abstract class AbstractPayClient<Config extends PayClientConfig> implemen
         } catch (ServiceException ex) { // 业务异常，都是实现类已经翻译，所以直接抛出即可
             throw ex;
         } catch (Throwable ex) {
-            log.error("[parseOrderNotify][客户端({}) params({}) body({}) headers({}) 解析失败]",
-                    getId(), params, body, headers, ex);
+            log.error("[parseOrderNotify][客户端({}) 解析失败，异常类型({})]", getId(), ex.getClass().getSimpleName());
             throw buildPayException(ex);
         }
     }
@@ -125,8 +122,7 @@ public abstract class AbstractPayClient<Config extends PayClientConfig> implemen
         } catch (ServiceException ex) { // 业务异常，都是实现类已经翻译，所以直接抛出即可
             throw ex;
         } catch (Throwable ex) {
-            log.error("[getOrder][客户端({}) outTradeNo({}) 查询支付单异常]",
-                    getId(), outTradeNo, ex);
+            log.error("[getOrder][客户端({}) 查询支付单异常，异常类型({})]", getId(), ex.getClass().getSimpleName());
             throw buildPayException(ex);
         }
     }
@@ -142,8 +138,7 @@ public abstract class AbstractPayClient<Config extends PayClientConfig> implemen
             throw ex;
         } catch (Throwable ex) {
             // 系统异常，则包装成 PayException 异常抛出
-            log.error("[closeOrder][客户端({}) outTradeNo({}) 关闭支付单异常]",
-                    getId(), outTradeNo, ex);
+            log.error("[closeOrder][客户端({}) 关闭支付单异常，异常类型({})]", getId(), ex.getClass().getSimpleName());
             throw buildPayException(ex);
         }
     }
@@ -164,8 +159,7 @@ public abstract class AbstractPayClient<Config extends PayClientConfig> implemen
             throw ex;
         } catch (Throwable ex) {
             // 系统异常，则包装成 PayException 异常抛出
-            log.error("[unifiedRefund][客户端({}) request({}) 发起退款异常]",
-                    getId(), toJsonString(reqDTO), ex);
+            log.error("[unifiedRefund][客户端({}) 发起退款异常，异常类型({})]", getId(), ex.getClass().getSimpleName());
             throw buildPayException(ex);
         }
         return resp;
@@ -180,8 +174,7 @@ public abstract class AbstractPayClient<Config extends PayClientConfig> implemen
         } catch (ServiceException ex) { // 业务异常，都是实现类已经翻译，所以直接抛出即可
             throw ex;
         } catch (Throwable ex) {
-            log.error("[parseRefundNotify][客户端({}) params({}) body({}) headers({}) 解析失败]",
-                    getId(), params, body, headers, ex);
+            log.error("[parseRefundNotify][客户端({}) 解析失败，异常类型({})]", getId(), ex.getClass().getSimpleName());
             throw buildPayException(ex);
         }
     }
@@ -196,8 +189,7 @@ public abstract class AbstractPayClient<Config extends PayClientConfig> implemen
         } catch (ServiceException ex) { // 业务异常，都是实现类已经翻译，所以直接抛出即可
             throw ex;
         } catch (Throwable ex) {
-            log.error("[getRefund][客户端({}) outTradeNo({}) outRefundNo({}) 查询退款单异常]",
-                    getId(), outTradeNo, outRefundNo, ex);
+            log.error("[getRefund][客户端({}) 查询退款单异常，异常类型({})]", getId(), ex.getClass().getSimpleName());
             throw buildPayException(ex);
         }
     }
@@ -214,8 +206,7 @@ public abstract class AbstractPayClient<Config extends PayClientConfig> implemen
             throw ex;
         } catch (Throwable ex) {
             // 系统异常，则包装成 PayException 异常抛出
-            log.error("[unifiedTransfer][客户端({}) request({}) 发起转账异常]",
-                    getId(), toJsonString(reqDTO), ex);
+            log.error("[unifiedTransfer][客户端({}) 发起转账异常，异常类型({})]", getId(), ex.getClass().getSimpleName());
             throw buildPayException(ex);
         }
         return resp;
@@ -228,8 +219,7 @@ public abstract class AbstractPayClient<Config extends PayClientConfig> implemen
         } catch (ServiceException ex) { // 业务异常，都是实现类已经翻译，所以直接抛出即可
             throw ex;
         } catch (Throwable ex) {
-            log.error("[doParseTransferNotify][客户端({}) params({}) body({}) headers({}) 解析失败]",
-                    getId(), params, body, headers, ex);
+            log.error("[doParseTransferNotify][客户端({}) 解析失败，异常类型({})]", getId(), ex.getClass().getSimpleName());
             throw buildPayException(ex);
         }
     }
@@ -244,8 +234,7 @@ public abstract class AbstractPayClient<Config extends PayClientConfig> implemen
         } catch (ServiceException ex) { // 业务异常，都是实现类已经翻译，所以直接抛出即可
             throw ex;
         } catch (Throwable ex) {
-            log.error("[getTransfer][客户端({}) outTradeNo({}) 查询转账单异常]",
-                    getId(), outTradeNo, ex);
+            log.error("[getTransfer][客户端({}) 查询转账单异常，异常类型({})]", getId(), ex.getClass().getSimpleName());
             throw buildPayException(ex);
         }
     }

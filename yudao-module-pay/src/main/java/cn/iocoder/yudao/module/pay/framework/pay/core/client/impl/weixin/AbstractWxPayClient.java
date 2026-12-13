@@ -99,7 +99,7 @@ public abstract class AbstractWxPayClient extends AbstractPayClient<WxPayClientC
                     throw new IllegalArgumentException(String.format("未知的 API 版本(%s)", config.getApiVersion()));
             }
         } catch (WxPayException e) {
-            log.error("[doUnifiedOrder][支付({}) 发起微信支付异常", reqDTO, e);
+            log.error("[doUnifiedOrder][微信支付异常({})]", e.getClass().getSimpleName());
             String errorCode = getErrorCode(e);
             String errorMessage = getErrorMessage(e);
             return PayOrderRespDTO.closedOf(errorCode, errorMessage,
@@ -192,7 +192,7 @@ public abstract class AbstractWxPayClient extends AbstractPayClient<WxPayClientC
         Integer status = parseStatus(result.getTradeState());
         String openid = result.getPayer() != null ? result.getPayer().getOpenid() : null;
         return PayOrderRespDTO.of(status, result.getTransactionId(), openid, parseDateV3(result.getSuccessTime()),
-                result.getOutTradeNo(), body);
+                result.getOutTradeNo(), body).confirmUnpaidClosure("CLOSED".equals(result.getTradeState()));
     }
 
     @Override
@@ -231,7 +231,7 @@ public abstract class AbstractWxPayClient extends AbstractPayClient<WxPayClientC
                 default:
                     throw new IllegalArgumentException(String.format("未知的 API 版本(%s)", config.getApiVersion()));
             }
-            return PayOrderRespDTO.closedOf(null, null, outTradeNo, null);
+            return PayOrderRespDTO.closedOf(null, null, outTradeNo, null).confirmUnpaidClosure(true);
         } catch (WxPayException e) {
             // 关闭失败时查询真实支付状态，避免遗漏已支付事实
             return doGetOrder(outTradeNo);
@@ -248,7 +248,8 @@ public abstract class AbstractWxPayClient extends AbstractPayClient<WxPayClientC
         // 转换结果
         Integer status = parseStatus(response.getTradeState());
         return PayOrderRespDTO.of(status, response.getTransactionId(), response.getOpenid(), parseDateV2(response.getTimeEnd()),
-                outTradeNo, response);
+                outTradeNo, response).confirmUnpaidClosure("CLOSED".equals(response.getTradeState())
+                && outTradeNo.equals(response.getOutTradeNo()));
     }
 
     private PayOrderRespDTO doGetOrderV3(String outTradeNo) throws WxPayException {
@@ -262,7 +263,8 @@ public abstract class AbstractWxPayClient extends AbstractPayClient<WxPayClientC
         Integer status = parseStatus(response.getTradeState());
         String openid = response.getPayer() != null ? response.getPayer().getOpenid() : null;
         return PayOrderRespDTO.of(status, response.getTransactionId(), openid, parseDateV3(response.getSuccessTime()),
-                outTradeNo, response);
+                outTradeNo, response).confirmUnpaidClosure("CLOSED".equals(response.getTradeState())
+                && outTradeNo.equals(response.getOutTradeNo()));
     }
 
     private static Integer parseStatus(String tradeState) {
@@ -504,7 +506,7 @@ public abstract class AbstractWxPayClient extends AbstractPayClient<WxPayClientC
             return PayTransferRespDTO.closedOf(state, response.getFailReason(),
                     response.getOutBillNo(), response).setChannelTransferNo(response.getTransferBillNo());
         } catch (WxPayException e) {
-            log.error("[doUnifiedTransfer][转账({}) 发起微信支付异常", reqDTO, e);
+            log.error("[doUnifiedTransfer][微信转账异常({})]", e.getClass().getSimpleName());
             // 参考 https://gitee.com/yudaocode/yudao-mall-uniapp/issues/ID0PFR，网络异常不能误判为转账关闭
             if (hasCause(e, IOException.class)) {
                 throw e;

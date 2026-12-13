@@ -91,20 +91,23 @@ public abstract class AbstractAlipayPayClient extends AbstractPayClient<AlipayPa
 
         // 2. 解析订单的状态
         // 额外说明：支付宝不仅仅支付成功会回调，再各种触发支付单数据变化时，都会进行回调，所以这里 status 的解析会写的比较复杂
-        Map<String, String> bodyObj = HttpUtil.decodeParamMap(body, StandardCharsets.UTF_8);
-        Integer status = parseStatus(bodyObj.get("trade_status"));
+        // 所有判据与单号都取自同一次验签的参数。原始正文只保留作记录。
+        Integer status = parseStatus(params.get("trade_status"));
         // 特殊逻辑: 支付宝没有退款成功的状态，所以，如果有退款金额，我们认为是退款成功
-        if (MapUtil.getDouble(bodyObj, "refund_fee", 0D) > 0) {
+        if (MapUtil.getDouble(params, "refund_fee", 0D) > 0) {
             status = PayOrderStatusEnum.REFUND.getStatus();
         }
         Assert.notNull(status, (Supplier<Throwable>) () -> {
-            throw new IllegalArgumentException(CharSequenceUtil.format("body({}) 的 trade_status 不正确", body));
+            throw new IllegalArgumentException("支付回执的 trade_status 不正确");
         });
         // https://opendocs.alipay.com/open/00dn78?pathHash=fef00e6d#%E5%BC%82%E6%AD%A5%E9%80%9A%E7%9F%A5%E5%8F%82%E6%95%B0
         // buyer_id（buyer_open_id）买家支付宝用户号，seller_id 卖家支付宝用户号
-        String channelUserId = CharSequenceUtil.nullToDefault(bodyObj.get("buyer_open_id"), bodyObj.get("buyer_id"));
-        return PayOrderRespDTO.of(status, bodyObj.get("trade_no"), channelUserId, parseTime(params.get("gmt_payment")),
-                bodyObj.get("out_trade_no"), body);
+        String channelUserId = CharSequenceUtil.nullToDefault(params.get("buyer_open_id"), params.get("buyer_id"));
+        return PayOrderRespDTO.of(status, params.get("trade_no"), channelUserId, parseTime(params.get("gmt_payment")),
+                params.get("out_trade_no"), body).confirmUnpaidClosure(
+                StrUtil.isBlank(params.get("gmt_payment")) && StrUtil.isBlank(params.get("gmt_refund"))
+                && zeroOrAbsent(params.get("refund_fee")) && zeroOrAbsent(params.get("receipt_amount"))
+                && zeroOrAbsent(params.get("buyer_pay_amount")));
     }
 
     @Override
@@ -133,10 +136,16 @@ public abstract class AbstractAlipayPayClient extends AbstractPayClient<AlipayPa
         // 2.2 解析订单的状态
         Integer status = parseStatus(response.getTradeStatus());
         Assert.notNull(status, () -> {
-            throw new IllegalArgumentException(StrUtil.format("body({}) 的 trade_status 不正确", response.getBody()));
+            throw new IllegalArgumentException("支付查询的 trade_status 不正确");
         });
         return PayOrderRespDTO.of(status, response.getTradeNo(), response.getBuyerUserId(), LocalDateTimeUtil.of(response.getSendPayDate()),
-                outTradeNo, response);
+                outTradeNo, response).confirmUnpaidClosure(outTradeNo.equals(response.getOutTradeNo())
+                && zeroOrAbsent(response.getReceiptAmount()) && zeroOrAbsent(response.getBuyerPayAmount())
+                && (response.getFundBillList() == null || response.getFundBillList().isEmpty()));
+    }
+
+    private static boolean zeroOrAbsent(String amount) {
+        return StrUtil.isBlank(amount) || amount.matches("0+(\\.0+)?");
     }
 
     @Override
@@ -160,7 +169,8 @@ public abstract class AbstractAlipayPayClient extends AbstractPayClient<AlipayPa
             return doGetOrder(outTradeNo);
         }
         // 2.2 创建返回结果
-        return PayOrderRespDTO.closedOf(null, null, outTradeNo, response);
+        return PayOrderRespDTO.closedOf(null, null, outTradeNo, response)
+                .confirmUnpaidClosure(outTradeNo.equals(response.getOutTradeNo()));
     }
 
     private static Integer parseStatus(String tradeStatus) {

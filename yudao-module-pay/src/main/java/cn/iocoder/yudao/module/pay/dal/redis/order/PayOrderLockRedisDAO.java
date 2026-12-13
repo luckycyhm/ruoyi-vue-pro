@@ -5,13 +5,12 @@ import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.springframework.stereotype.Repository;
 
-import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import static cn.iocoder.yudao.module.pay.dal.redis.RedisKeyConstants.PAY_ORDER_LOCK;
 
 /**
- * 支付订单提交的锁 Redis DAO
+ * 同一订单的提交、到期和关单共用的锁 Redis DAO
  *
  * @author HUIHUI
  */
@@ -21,12 +20,12 @@ public class PayOrderLockRedisDAO {
     @Resource
     private RedissonClient redissonClient;
 
-    public <V> V lock(Long orderId, Long timeoutMillis, Supplier<V> supplier) {
+    public <V> V lock(Long orderId, Supplier<V> supplier) {
         String lockKey = formatKey(orderId);
         RLock lock = redissonClient.getLock(lockKey);
+        // 由 Redisson 自动续期，避免等待渠道响应期间租期届满。
+        lock.lock();
         try {
-            lock.lock(timeoutMillis, TimeUnit.MILLISECONDS);
-            // 执行逻辑
             return supplier.get();
         } finally {
             lock.unlock();

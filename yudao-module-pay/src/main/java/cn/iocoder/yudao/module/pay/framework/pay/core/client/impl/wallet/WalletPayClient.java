@@ -77,7 +77,7 @@ public class WalletPayClient extends AbstractPayClient<NonePayClientConfig> {
                     transaction.getCreateTime(),
                     reqDTO.getOutTradeNo(), transaction);
         } catch (Throwable ex) {
-            log.error("[doUnifiedOrder][reqDTO({}) 异常]", reqDTO, ex);
+            log.error("[doUnifiedOrder][钱包扣款失败，异常类型({})]", ex.getClass().getSimpleName());
             Integer errorCode = INTERNAL_SERVER_ERROR.getCode();
             String errorMsg = INTERNAL_SERVER_ERROR.getMsg();
             if (ex instanceof ServiceException) {
@@ -111,38 +111,30 @@ public class WalletPayClient extends AbstractPayClient<NonePayClientConfig> {
             return PayOrderRespDTO.closedOf(orderExtension.getChannelErrorCode(),
                     orderExtension.getChannelErrorMsg(), outTradeNo, "");
         }
-        // 成功状态
-        if (PayOrderStatusEnum.isSuccess(orderExtension.getStatus())) {
-            PayWalletTransactionDO walletTransaction = walletTransactionService.getWalletTransaction(
+        // 钱包同步扣款，流水可能已提交而本地回调未完成。普通查询不以缺流水认定关闭。
+        if (PayOrderStatusEnum.isWaiting(orderExtension.getStatus()) || PayOrderStatusEnum.isSuccess(orderExtension.getStatus())) {
+            PayWalletTransactionDO payment = walletTransactionService.getWalletTransaction(
                     String.valueOf(orderExtension.getOrderId()), PayWalletBizTypeEnum.PAYMENT);
-            Assert.notNull(walletTransaction, "支付单 {} 钱包流水不能为空", outTradeNo);
-            return PayOrderRespDTO.successOf(walletTransaction.getNo(), walletTransaction.getCreator(),
-                    walletTransaction.getCreateTime(), outTradeNo, walletTransaction);
+            if (payment != null) {
+                return PayOrderRespDTO.successOf(payment.getNo(), payment.getCreator(),
+                        payment.getCreateTime(), outTradeNo, payment);
+            }
+            if (PayOrderStatusEnum.isWaiting(orderExtension.getStatus())) {
+                return PayOrderRespDTO.waitingOf(null, null, outTradeNo, null);
+            }
+            throw new IllegalStateException("钱包支付成功但缺少扣款流水");
         }
-        // 其它状态为无效状态
-        log.error("[doGetOrder] 支付单 {} 的状态不正确", outTradeNo);
-        throw new IllegalStateException(String.format("支付单[%s] 状态不正确", outTradeNo));
+        throw new IllegalStateException("钱包支付状态异常");
     }
 
     @Override
     protected PayOrderRespDTO doCloseOrder(String outTradeNo) {
-        if (orderService == null) {
-            orderService = SpringUtil.getBean(PayOrderService.class);
+        // 由支付服务持有主单锁，排除提交与核对之间的新扣款。
+        PayOrderRespDTO current = doGetOrder(outTradeNo);
+        if (PayOrderStatusEnum.isWaiting(current.getStatus())) {
+            return PayOrderRespDTO.closedOf(null, null, outTradeNo, null).confirmUnpaidClosure(true);
         }
-        // 待支付状态：钱包支付为同步扣款，没有渠道侧的待支付单，所以以钱包流水判断是否已扣款
-        // 补充说明：存在扣款成功，但是 notifyOrder 更新支付拓展单失败的情况，此时不能直接关闭
-        PayOrderExtensionDO orderExtension = orderService.getOrderExtensionByNo(outTradeNo);
-        if (orderExtension != null && PayOrderStatusEnum.isWaiting(orderExtension.getStatus())) {
-            PayWalletTransactionDO walletTransaction = walletTransactionService.getWalletTransaction(
-                    String.valueOf(orderExtension.getOrderId()), PayWalletBizTypeEnum.PAYMENT);
-            if (walletTransaction == null) {
-                return PayOrderRespDTO.closedOf(null, null, outTradeNo, "");
-            }
-            return PayOrderRespDTO.successOf(walletTransaction.getNo(), walletTransaction.getCreator(),
-                    walletTransaction.getCreateTime(), outTradeNo, walletTransaction);
-        }
-        // 其它状态：以本地支付状态为准
-        return doGetOrder(outTradeNo);
+        return current;
     }
 
     @Override
@@ -154,7 +146,7 @@ public class WalletPayClient extends AbstractPayClient<NonePayClientConfig> {
             return PayRefundRespDTO.successOf(payWalletTransaction.getNo(), payWalletTransaction.getCreateTime(),
                     reqDTO.getOutRefundNo(), payWalletTransaction);
         } catch (Throwable ex) {
-            log.error("[doUnifiedRefund][reqDOT({}) 异常]", reqDTO, ex);
+            log.error("[doUnifiedRefund][钱包退款异常({})]", ex.getClass().getSimpleName());
             Integer errorCode = INTERNAL_SERVER_ERROR.getCode();
             String errorMsg = INTERNAL_SERVER_ERROR.getMsg();
             if (ex instanceof ServiceException) {
@@ -215,7 +207,7 @@ public class WalletPayClient extends AbstractPayClient<NonePayClientConfig> {
             return PayTransferRespDTO.successOf(transaction.getNo(), transaction.getCreateTime(),
                     reqDTO.getOutTransferNo(), transaction);
         } catch (Throwable ex) {
-            log.error("[doUnifiedTransfer][reqDTO({}) 异常]", reqDTO, ex);
+            log.error("[doUnifiedTransfer][钱包转账异常({})]", ex.getClass().getSimpleName());
             Integer errorCode = INTERNAL_SERVER_ERROR.getCode();
             String errorMsg = INTERNAL_SERVER_ERROR.getMsg();
             if (ex instanceof ServiceException) {

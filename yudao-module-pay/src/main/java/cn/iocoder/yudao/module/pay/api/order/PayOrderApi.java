@@ -29,6 +29,9 @@ public interface PayOrderApi {
      */
     PayOrderRespDTO getOrder(Long id);
 
+    /** 仅在调用方事务内关闭已过期且无任何渠道尝试的订单。未取得锁或凭据不符返回 false。 */
+    boolean closeExpiredUnsubmitted(Long id, String merchantOrderId, Long userId, Integer userType, Integer price);
+
     /**
      * 关闭支付单
      *

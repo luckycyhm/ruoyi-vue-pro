@@ -32,6 +32,11 @@ public class PayOrderApiImpl implements PayOrderApi {
     }
 
     @Override
+    public boolean closeExpiredUnsubmitted(Long id, String merchantOrderId, Long userId, Integer userType, Integer price) {
+        return payOrderService.closeExpiredUnsubmitted(id, merchantOrderId, userId, userType, price);
+    }
+
+    @Override
     public void closeOrder(Long id) {
         payOrderService.closeOrder(id);
     }

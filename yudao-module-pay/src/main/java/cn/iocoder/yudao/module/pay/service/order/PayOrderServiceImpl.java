@@ -36,6 +36,7 @@ import cn.iocoder.yudao.module.pay.service.notify.PayNotifyService;
 import com.google.common.annotations.VisibleForTesting;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
@@ -776,6 +777,18 @@ public class PayOrderServiceImpl implements PayOrderService {
             log.error("[expireOrder][order({}) 过期订单异常]", order.getId(), e);
             return false;
         }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean closeExpiredUnsubmitted(Long id, String merchantOrderId, Long userId, Integer userType, Integer price) {
+        if (!orderLockRedisDAO.tryLockUntilCompletion(id)) {
+            return false;
+        }
+        // 提交方在同一把锁内校验单据并写入渠道尝试。此处禁止查询、创建或关闭任何渠道交易。
+        return orderMapper.closeExpiredUnsubmitted(id, merchantOrderId, userId, userType, price,
+                PayOrderStatusEnum.WAITING.getStatus(), PayOrderStatusEnum.CLOSED.getStatus(),
+                LocalDateTime.now()) == 1;
     }
 
     @Override

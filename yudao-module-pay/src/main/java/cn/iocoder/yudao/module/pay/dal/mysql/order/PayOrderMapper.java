@@ -52,6 +52,24 @@ public interface PayOrderMapper extends BaseMapperX<PayOrderDO> {
         return selectOne(PayOrderDO::getNo, no);
     }
 
+    /** 不过滤已删除的渠道尝试，只要曾提交就不能走无渠道分支。 */
+    default int closeExpiredUnsubmitted(Long id, String merchantOrderId, Long userId, Integer userType, Integer price,
+                                         Integer waiting, Integer closed, LocalDateTime now) {
+        return update(new PayOrderDO().setStatus(closed), new LambdaQueryWrapper<PayOrderDO>()
+                .eq(PayOrderDO::getId, id)
+                .eq(PayOrderDO::getMerchantOrderId, merchantOrderId)
+                .eq(PayOrderDO::getUserId, userId)
+                .eq(PayOrderDO::getUserType, userType)
+                .eq(PayOrderDO::getPrice, price).gt(PayOrderDO::getPrice, 0)
+                .eq(PayOrderDO::getStatus, waiting).lt(PayOrderDO::getExpireTime, now)
+                .eq(PayOrderDO::getRefundPrice, 0).isNull(PayOrderDO::getSuccessTime)
+                .isNull(PayOrderDO::getExtensionId).isNull(PayOrderDO::getChannelId)
+                .isNull(PayOrderDO::getChannelCode).isNull(PayOrderDO::getNo)
+                .isNull(PayOrderDO::getChannelOrderNo).isNull(PayOrderDO::getChannelUserId)
+                .isNull(PayOrderDO::getChannelFeeRate).isNull(PayOrderDO::getChannelFeePrice)
+                .notExists("SELECT 1 FROM pay_order_extension WHERE order_id = {0}", id));
+    }
+
     default int updateByIdAndStatus(Long id, Integer status, PayOrderDO update) {
         return update(update, new LambdaQueryWrapper<PayOrderDO>()
                 .eq(PayOrderDO::getId, id).eq(PayOrderDO::getStatus, status));

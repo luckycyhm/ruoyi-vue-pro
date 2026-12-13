@@ -6,6 +6,7 @@ import cn.iocoder.yudao.framework.common.util.monitor.TracerUtils;
 import cn.iocoder.yudao.framework.common.util.servlet.ServletUtils;
 import cn.iocoder.yudao.framework.security.core.LoginUser;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.framework.web.core.util.WebFrameworkUtils;
 import com.mzt.logapi.beans.LogRecord;
 import com.mzt.logapi.service.ILogRecordService;
 import jakarta.annotation.Resource;
@@ -42,8 +43,7 @@ public class LogRecordServiceImpl implements ILogRecordService {
             // 2. 异步记录日志
             operateLogApi.createOperateLogAsync(reqDTO);
         } catch (Throwable ex) {
-            // 由于 @Async 异步调用，这里打印下日志，更容易跟进
-            log.error("[record][url({}) log({}) 发生异常]", reqDTO.getRequestUrl(), reqDTO, ex);
+            log.error("[record] traceId={} type={}", reqDTO.getTraceId(), ex.getClass().getName());
         }
     }
 
@@ -72,10 +72,10 @@ public class LogRecordServiceImpl implements ILogRecordService {
             return;
         }
         // 补全请求信息
-        reqDTO.setRequestMethod(request.getMethod());
-        reqDTO.setRequestUrl(request.getRequestURI());
-        reqDTO.setUserIp(ServletUtils.getClientIP(request));
-        reqDTO.setUserAgent(ServletUtils.getUserAgent(request));
+        reqDTO.setRequestMethod(WebFrameworkUtils.getRequestMethodForLog(request));
+        reqDTO.setRequestUrl(WebFrameworkUtils.getRequestPattern(request));
+        reqDTO.setUserIp("-");
+        reqDTO.setUserAgent("-");
     }
 
     @Override

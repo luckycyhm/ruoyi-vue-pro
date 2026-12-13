@@ -38,7 +38,6 @@ import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import tools.jackson.databind.exc.InvalidFormatException;
 
-import org.springframework.web.servlet.HandlerMapping;
 
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -381,10 +380,9 @@ public class GlobalExceptionHandler {
         // 设置其它字段
         errorLog.setTraceId(TracerUtils.getTraceId());
         errorLog.setApplicationName(applicationName);
-        var pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
-        errorLog.setRequestUrl(pattern == null ? "-" : pattern.toString());
+        errorLog.setRequestUrl(WebFrameworkUtils.getRequestPattern(request));
         errorLog.setRequestParams("{}");
-        errorLog.setRequestMethod(request.getMethod());
+        errorLog.setRequestMethod(WebFrameworkUtils.getRequestMethodForLog(request));
         errorLog.setUserAgent("-");
         errorLog.setUserIp("-");
         errorLog.setExceptionTime(LocalDateTime.now());

@@ -7,9 +7,11 @@ import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.web.config.WebProperties;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.servlet.HandlerMapping;
 
 /**
  * 专属于 web 包的工具类
@@ -142,6 +144,17 @@ public class WebFrameworkUtils {
 
     public static CommonResult<?> getCommonResult(ServletRequest request) {
         return (CommonResult<?>) request.getAttribute(REQUEST_ATTRIBUTE_COMMON_RESULT);
+    }
+
+    // 日志只保留 Spring 匹配的路由模板，未匹配时不回退到原始请求路径。
+    public static String getRequestPattern(HttpServletRequest request) {
+        Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        return pattern == null ? "-" : pattern.toString();
+    }
+
+    public static String getRequestMethodForLog(HttpServletRequest request) {
+        RequestMethod method = RequestMethod.resolve(request.getMethod());
+        return method == null ? "OTHER" : method.name();
     }
 
     @SuppressWarnings("PatternVariableCanBeUsed")

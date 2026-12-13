@@ -1,11 +1,9 @@
 package cn.iocoder.yudao.framework.apilog.core.interceptor;
 
-import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.io.resource.ResourceUtil;
-import cn.hutool.core.util.StrUtil;
-import cn.iocoder.yudao.framework.common.util.servlet.ServletUtils;
 import cn.iocoder.yudao.framework.common.util.spring.SpringUtils;
+import cn.iocoder.yudao.framework.web.core.util.WebFrameworkUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -15,7 +13,6 @@ import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.lang.reflect.Method;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.stream.IntStream;
 
@@ -41,16 +38,8 @@ public class ApiAccessLogInterceptor implements HandlerInterceptor {
             request.setAttribute(ATTRIBUTE_HANDLER_METHOD, handlerMethod);
         }
 
-        // 打印 request 日志
-        if (!SpringUtils.isProd()) {
-            Map<String, String> queryString = ServletUtils.getParamMap(request);
-            String requestBody = ServletUtils.getBody(request);
-            if (CollUtil.isEmpty(queryString) && StrUtil.isEmpty(requestBody)) {
-                log.info("[preHandle][开始请求 URL({}) 无参数]", request.getRequestURI());
-            } else {
-                log.info("[preHandle][开始请求 URL({}) 参数({})]", request.getRequestURI(),
-                        StrUtil.blankToDefault(requestBody, queryString.toString()));
-            }
+        if (!SpringUtils.isProd() && log.isInfoEnabled()) {
+            log.info("[preHandle][开始请求 路由({})]", WebFrameworkUtils.getRequestPattern(request));
             // 计时
             StopWatch stopWatch = new StopWatch();
             stopWatch.start();
@@ -63,12 +52,11 @@ public class ApiAccessLogInterceptor implements HandlerInterceptor {
 
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
-        // 打印 response 日志
-        if (!SpringUtils.isProd()) {
-            StopWatch stopWatch = (StopWatch) request.getAttribute(ATTRIBUTE_STOP_WATCH);
+        StopWatch stopWatch = (StopWatch) request.getAttribute(ATTRIBUTE_STOP_WATCH);
+        if (stopWatch != null && stopWatch.isRunning()) {
             stopWatch.stop();
-            log.info("[afterCompletion][完成请求 URL({}) 耗时({} ms)]",
-                    request.getRequestURI(), stopWatch.getTotalTimeMillis());
+            log.info("[afterCompletion][完成请求 路由({}) 耗时({} ms)]",
+                    WebFrameworkUtils.getRequestPattern(request), stopWatch.getTotalTimeMillis());
         }
     }
 

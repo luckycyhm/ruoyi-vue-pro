@@ -22,8 +22,10 @@ import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.dal.mysql.oauth2.OAuth2AccessTokenMapper;
 import cn.iocoder.yudao.module.system.dal.mysql.oauth2.OAuth2RefreshTokenMapper;
 import cn.iocoder.yudao.module.system.dal.redis.oauth2.OAuth2AccessTokenRedisDAO;
+import cn.iocoder.yudao.module.system.enums.oauth2.OAuth2ClientConstants;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import jakarta.annotation.Resource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,6 +45,15 @@ import static cn.iocoder.yudao.framework.common.util.collection.CollectionUtils.
  */
 @Service
 public class OAuth2TokenServiceImpl implements OAuth2TokenService {
+
+    /** 由会员业务提供租户和账户校验，底座不直接依赖会员表或注销流程。 */
+    public interface MemberSessionPolicy {
+        Long tenantId();
+        void lockActiveMember(Long userId);
+    }
+
+    @Autowired(required = false)
+    private MemberSessionPolicy memberSessionPolicy;
 
     @Resource
     private OAuth2AccessTokenMapper oauth2AccessTokenMapper;
@@ -71,7 +82,7 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
     @Override
     @Transactional(noRollbackFor = ServiceException.class)
     public OAuth2AccessTokenDO refreshAccessToken(String refreshToken, String clientId) {
-        // 查询访问令牌
+        // 查询刷新令牌
         OAuth2RefreshTokenDO refreshTokenDO = oauth2RefreshTokenMapper.selectByRefreshToken(refreshToken);
         if (refreshTokenDO == null) {
             throw exception0(GlobalErrorCodeConstants.BAD_REQUEST.getCode(), "无效的刷新令牌");
@@ -83,12 +94,10 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
             throw exception0(GlobalErrorCodeConstants.BAD_REQUEST.getCode(), "刷新令牌的客户端编号不正确");
         }
 
-        // 移除相关的访问令牌
-        List<OAuth2AccessTokenDO> accessTokenDOs = oauth2AccessTokenMapper.selectListByRefreshToken(refreshToken);
-        if (CollUtil.isNotEmpty(accessTokenDOs)) {
-            oauth2AccessTokenMapper.deleteByIds(convertSet(accessTokenDOs, OAuth2AccessTokenDO::getId));
-            oauth2AccessTokenRedisDAO.deleteList(convertSet(accessTokenDOs, OAuth2AccessTokenDO::getAccessToken));
+        if (isRollingMember(refreshTokenDO.getTenantId(), refreshTokenDO.getUserType(), clientId)) {
+            refreshTokenDO = renewMemberSession(refreshTokenDO, clientDO);
         }
+        removeSessionAccessTokens(refreshTokenDO);
 
         // 已过期的情况下，删除刷新令牌
         if (DateUtils.isExpired(refreshTokenDO.getExpiresTime())) {
@@ -100,11 +109,65 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
         return createOAuth2AccessToken(refreshTokenDO, clientDO);
     }
 
+    private boolean isRollingMember(Long tenantId, Integer userType, String clientId) {
+        return UserTypeEnum.MEMBER.getValue().equals(userType)
+                && OAuth2ClientConstants.CLIENT_ID_DEFAULT.equals(clientId)
+                && memberSessionPolicy != null && memberSessionPolicy.tenantId().equals(tenantId);
+    }
+
+    private OAuth2RefreshTokenDO renewMemberSession(OAuth2RefreshTokenDO saved, OAuth2ClientDO client) {
+        if (TenantContextHolder.isIgnore() || !saved.getTenantId().equals(TenantContextHolder.getTenantId())
+                || saved.getUserId() == null || saved.getUserId() <= 0) {
+            throw exception0(GlobalErrorCodeConstants.UNAUTHORIZED.getCode(), "会员会话无效");
+        }
+        // 与停用和注销一致，先锁会员，再锁刷新会话，最后轮换访问令牌。
+        memberSessionPolicy.lockActiveMember(saved.getUserId());
+        OAuth2RefreshTokenDO locked = oauth2RefreshTokenMapper.lockSession(saved.getRefreshToken(),
+                saved.getTenantId(), saved.getUserId(), saved.getUserType(), saved.getClientId());
+        LocalDateTime now = LocalDateTime.now();
+        if (locked == null || !saved.getId().equals(locked.getId()) || !locked.getExpiresTime().isAfter(now)) {
+            throw exception0(GlobalErrorCodeConstants.UNAUTHORIZED.getCode(), "刷新令牌已失效");
+        }
+        Integer validity = client.getRefreshTokenValiditySeconds();
+        if (validity == null || validity <= 0) {
+            throw exception0(GlobalErrorCodeConstants.UNAUTHORIZED.getCode(), "刷新令牌有效期无效");
+        }
+        LocalDateTime expiresTime = now.plusSeconds(validity);
+        if (expiresTime.isAfter(locked.getExpiresTime())) {
+            if (oauth2RefreshTokenMapper.extendSession(locked, now, expiresTime) != 1) {
+                throw exception0(GlobalErrorCodeConstants.UNAUTHORIZED.getCode(), "刷新令牌已失效");
+            }
+            locked.setExpiresTime(expiresTime);
+        }
+        return locked;
+    }
+
+    private void removeSessionAccessTokens(OAuth2RefreshTokenDO session) {
+        List<OAuth2AccessTokenDO> accessTokenDOs = oauth2AccessTokenMapper.selectListByRefreshToken(session.getRefreshToken());
+        if (isRollingMember(session.getTenantId(), session.getUserType(), session.getClientId())) {
+            accessTokenDOs = accessTokenDOs.stream()
+                    .filter(token -> session.getTenantId().equals(token.getTenantId())
+                            && session.getUserId().equals(token.getUserId())
+                            && session.getUserType().equals(token.getUserType())
+                            && session.getClientId().equals(token.getClientId()))
+                    .toList();
+        }
+        if (CollUtil.isNotEmpty(accessTokenDOs)) {
+            oauth2AccessTokenMapper.deleteByIds(convertSet(accessTokenDOs, OAuth2AccessTokenDO::getId));
+            oauth2AccessTokenRedisDAO.deleteList(convertSet(accessTokenDOs, OAuth2AccessTokenDO::getAccessToken));
+        }
+    }
+
     @Override
     public OAuth2AccessTokenDO getAccessToken(String accessToken) {
         // 优先从 Redis 中获取
         OAuth2AccessTokenDO accessTokenDO = oauth2AccessTokenRedisDAO.get(accessToken);
         if (accessTokenDO != null) {
+            // 旧缓存中可能仍有由刷新令牌转换的访问凭据。
+            if (accessToken.equals(accessTokenDO.getRefreshToken())
+                    && isRollingMember(accessTokenDO.getTenantId(), accessTokenDO.getUserType(), accessTokenDO.getClientId())) {
+                return null;
+            }
             return accessTokenDO;
         }
 
@@ -115,13 +178,15 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
             // 例如说，积木报表只允许传递 token，不允许传递 refresh_token，导致无法刷新访问令牌
             // 再例如说，前端 WebSocket 的 token 直接跟在 url 上，无法传递 refresh_token
             OAuth2RefreshTokenDO refreshTokenDO = oauth2RefreshTokenMapper.selectByRefreshToken(accessToken);
-            if (refreshTokenDO != null && !DateUtils.isExpired(refreshTokenDO.getExpiresTime())) {
+            if (refreshTokenDO != null && !DateUtils.isExpired(refreshTokenDO.getExpiresTime())
+                    && !isRollingMember(refreshTokenDO.getTenantId(), refreshTokenDO.getUserType(), refreshTokenDO.getClientId())) {
                 accessTokenDO = convertToAccessToken(refreshTokenDO);
             }
         }
 
-        // 如果在 MySQL 存在，则往 Redis 中写入
-        if (accessTokenDO != null && !DateUtils.isExpired(accessTokenDO.getExpiresTime())) {
+        // 会员令牌在签发时写入缓存。撤销事务提交前，读请求不能把旧令牌重新写回。
+        if (accessTokenDO != null && !DateUtils.isExpired(accessTokenDO.getExpiresTime())
+                && !isRollingMember(accessTokenDO.getTenantId(), accessTokenDO.getUserType(), accessTokenDO.getClientId())) {
             oauth2AccessTokenRedisDAO.set(accessTokenDO);
         }
         return accessTokenDO;
@@ -147,6 +212,23 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
         if (accessTokenDO == null) {
             return null;
         }
+        if (isRollingMember(accessTokenDO.getTenantId(), accessTokenDO.getUserType(), accessTokenDO.getClientId())) {
+            if (TenantContextHolder.isIgnore() || !accessTokenDO.getTenantId().equals(TenantContextHolder.getTenantId())) {
+                throw exception0(GlobalErrorCodeConstants.UNAUTHORIZED.getCode(), "会员会话无效");
+            }
+            // 退出等待并发换发完成后，按原刷新会话重新读取，避免漏撤刚签发的访问令牌。
+            OAuth2RefreshTokenDO session = oauth2RefreshTokenMapper.lockSession(accessTokenDO.getRefreshToken(),
+                    accessTokenDO.getTenantId(), accessTokenDO.getUserId(), accessTokenDO.getUserType(), accessTokenDO.getClientId());
+            if (session != null) {
+                oauth2RefreshTokenMapper.deleteById(session.getId());
+                removeSessionAccessTokens(session);
+            } else {
+                oauth2AccessTokenMapper.deleteById(accessTokenDO.getId());
+                oauth2AccessTokenRedisDAO.delete(accessToken);
+            }
+            oauth2AccessTokenRedisDAO.delete(accessTokenDO.getRefreshToken());
+            return accessTokenDO;
+        }
         oauth2AccessTokenMapper.deleteById(accessTokenDO.getId());
         oauth2AccessTokenRedisDAO.delete(accessToken);
         // 删除刷新令牌
@@ -157,6 +239,18 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
 
     @Override
     public void removeAccessToken(Long userId, Integer userType) {
+        Long tenantId = TenantContextHolder.getTenantId();
+        if (isRollingMember(tenantId, userType, OAuth2ClientConstants.CLIENT_ID_DEFAULT)) {
+            // 重置密码或停用时，访问凭据已被清理的会员会话也必须撤销。先撤刷新凭据，再读访问凭据。
+            List<OAuth2RefreshTokenDO> sessions = oauth2RefreshTokenMapper.selectList(
+                    OAuth2RefreshTokenDO::getUserId, userId, OAuth2RefreshTokenDO::getUserType, userType);
+            for (OAuth2RefreshTokenDO session : sessions) {
+                if (tenantId.equals(session.getTenantId()) && OAuth2ClientConstants.CLIENT_ID_DEFAULT.equals(session.getClientId())) {
+                    oauth2RefreshTokenMapper.deleteById(session.getId());
+                    oauth2AccessTokenRedisDAO.delete(session.getRefreshToken());
+                }
+            }
+        }
         List<OAuth2AccessTokenDO> accessTokens = oauth2AccessTokenMapper.selectListByUserIdAndUserType(userId, userType);
         if (CollUtil.isEmpty(accessTokens)) {
             return;

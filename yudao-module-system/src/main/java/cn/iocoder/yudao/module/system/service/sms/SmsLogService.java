@@ -4,6 +4,7 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.system.controller.admin.sms.vo.log.SmsLogPageReqVO;
 import cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsLogDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsTemplateDO;
+import cn.iocoder.yudao.module.system.framework.sms.core.client.dto.SmsSendRespDTO;
 
 import java.time.LocalDateTime;
 import java.util.Map;
@@ -44,6 +45,9 @@ public interface SmsLogService {
     void updateSmsSendResult(Long id, Boolean success,
                              String apiSendCode, String apiSendMsg,
                              String apiRequestId, String apiSerialNo);
+
+    /** 在同一个本地事务中登记通道受理结果和对应验证码。 */
+    void acceptVerification(Long id, Long codeId, String mobile, String code, SmsSendRespDTO receipt);
 
     /**
      * 更新日志的接收结果

@@ -12,6 +12,9 @@ import java.util.Map;
  */
 public interface SmsSendService {
 
+    /** 把验证码和发码申请绑定。只有本次发送被通道受理后，该申请才可用于校验。 */
+    void sendVerificationCode(String mobile, String templateCode, Long codeId, String code);
+
     /**
      * 发送单条短信给管理后台的用户
      *

@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.system.service.sms;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.framework.common.enums.CommonStatusEnum;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.module.system.controller.admin.sms.vo.channel.SmsChannelPageReqVO;
 import cn.iocoder.yudao.module.system.controller.admin.sms.vo.channel.SmsChannelSaveReqVO;
@@ -8,6 +9,7 @@ import cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsChannelDO;
 import cn.iocoder.yudao.module.system.dal.mysql.sms.SmsChannelMapper;
 import cn.iocoder.yudao.module.system.framework.sms.core.client.SmsClient;
 import cn.iocoder.yudao.module.system.framework.sms.core.client.SmsClientFactory;
+import cn.iocoder.yudao.module.system.framework.sms.core.enums.SmsChannelEnum;
 import cn.iocoder.yudao.module.system.framework.sms.core.property.SmsChannelProperties;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -106,6 +108,17 @@ public class SmsChannelServiceImpl implements SmsChannelService {
         SmsChannelDO channel = smsChannelMapper.selectById(id);
         SmsChannelProperties properties = BeanUtils.toBean(channel, SmsChannelProperties.class);
         return smsClientFactory.createOrUpdateSmsClient(properties);
+    }
+
+    @Override
+    public SmsClient getVerificationClient(Long id, String expectedCode) {
+        SmsChannelDO channel = smsChannelMapper.selectById(id);
+        if (channel == null || !CommonStatusEnum.ENABLE.getStatus().equals(channel.getStatus())
+                || expectedCode == null || !expectedCode.equals(channel.getCode())
+                || SmsChannelEnum.DEBUG_DING_TALK.getCode().equals(expectedCode)) {
+            return null;
+        }
+        return smsClientFactory.createOrUpdateSmsClient(BeanUtils.toBean(channel, SmsChannelProperties.class));
     }
 
     @Override

@@ -9,9 +9,15 @@ import cn.iocoder.yudao.module.system.framework.sms.core.client.dto.SmsReceiveRe
 import cn.iocoder.yudao.module.system.framework.sms.core.client.dto.SmsSendRespDTO;
 import cn.iocoder.yudao.framework.test.core.ut.BaseMockitoUnitTest;
 import cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsChannelDO;
+import cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsCodeDO;
+import cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsLogDO;
+import cn.iocoder.yudao.module.system.enums.sms.SmsSendStatusEnum;
+import cn.iocoder.yudao.module.system.framework.sms.config.SmsCodeProperties;
+import cn.iocoder.yudao.module.system.framework.sms.core.enums.SmsChannelEnum;
 import cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsTemplateDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.mq.message.sms.SmsSendMessage;
+import cn.iocoder.yudao.module.system.dal.mysql.sms.SmsCodeMapper;
 import cn.iocoder.yudao.module.system.mq.producer.sms.SmsProducer;
 import cn.iocoder.yudao.module.system.service.member.MemberService;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
@@ -22,6 +28,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 
 import java.util.HashMap;
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -50,6 +58,10 @@ public class SmsSendServiceImplTest extends BaseMockitoUnitTest {
     private SmsLogService smsLogService;
     @Mock
     private SmsProducer smsProducer;
+    @Mock
+    private SmsCodeMapper smsCodeMapper;
+    @Mock
+    private SmsCodeProperties smsCodeProperties;
 
     @Test
     public void testSendSingleSmsToAdmin() {
@@ -87,7 +99,7 @@ public class SmsSendServiceImplTest extends BaseMockitoUnitTest {
         // 断言调用
         verify(smsProducer).sendSmsSendMessage(eq(smsLogId), eq(user.getMobile()),
                 eq(template.getChannelId()), eq(template.getApiTemplateId()),
-                eq(Lists.newArrayList(new KeyValue<>("code", "1234"), new KeyValue<>("op", "login"))));
+                eq(Lists.newArrayList(new KeyValue<>("code", "1234"), new KeyValue<>("op", "login"))), isNull());
     }
 
     @Test
@@ -126,7 +138,7 @@ public class SmsSendServiceImplTest extends BaseMockitoUnitTest {
         // 断言调用
         verify(smsProducer).sendSmsSendMessage(eq(smsLogId), eq(mobile),
                 eq(template.getChannelId()), eq(template.getApiTemplateId()),
-                eq(Lists.newArrayList(new KeyValue<>("code", "1234"), new KeyValue<>("op", "login"))));
+                eq(Lists.newArrayList(new KeyValue<>("code", "1234"), new KeyValue<>("op", "login"))), isNull());
     }
 
     /**
@@ -166,7 +178,7 @@ public class SmsSendServiceImplTest extends BaseMockitoUnitTest {
         // 断言调用
         verify(smsProducer).sendSmsSendMessage(eq(smsLogId), eq(mobile),
                 eq(template.getChannelId()), eq(template.getApiTemplateId()),
-                eq(Lists.newArrayList(new KeyValue<>("code", "1234"), new KeyValue<>("op", "login"))));
+                eq(Lists.newArrayList(new KeyValue<>("code", "1234"), new KeyValue<>("op", "login"))), isNull());
     }
 
     /**
@@ -205,7 +217,7 @@ public class SmsSendServiceImplTest extends BaseMockitoUnitTest {
         assertEquals(smsLogId, resultSmsLogId);
         // 断言调用
         verify(smsProducer, times(0)).sendSmsSendMessage(anyLong(), anyString(),
-                anyLong(), any(), anyList());
+                anyLong(), any(), anyList(), any());
     }
 
     @Test
@@ -260,21 +272,43 @@ public class SmsSendServiceImplTest extends BaseMockitoUnitTest {
     @SuppressWarnings("unchecked")
     public void testDoSendSms() throws Throwable {
         // 准备参数
-        SmsSendMessage message = randomPojo(SmsSendMessage.class);
-        // mock SmsClientFactory 的方法
+        SmsSendMessage message = randomPojo(SmsSendMessage.class).setCodeId(42L)
+                .setTemplateParams(Lists.newArrayList(new KeyValue<>("code", "123456")));
+        var pending = SmsCodeDO.builder().id(42L).mobile(message.getMobile()).scene(1).code("").used(false).build();
+        pending.setCreateTime(LocalDateTime.now());
+        when(smsCodeMapper.selectById(42L)).thenReturn(pending);
+        when(smsCodeMapper.selectLastByMobile(message.getMobile(), 1)).thenReturn(pending);
+        when(smsCodeProperties.getExpireTimes()).thenReturn(Duration.ofMinutes(5));
+        String channel = SmsChannelEnum.TENCENT.getCode();
+        when(smsLogService.getSmsLog(message.getLogId())).thenReturn(SmsLogDO.builder()
+                .templateId(1L).templateCode("login").apiTemplateId(message.getApiTemplateId())
+                .mobile(message.getMobile()).channelId(message.getChannelId()).channelCode(channel)
+                .sendStatus(SmsSendStatusEnum.INIT.getStatus()).build());
+        SmsTemplateDO template = new SmsTemplateDO().setChannelId(message.getChannelId()).setChannelCode(channel)
+                .setApiTemplateId(message.getApiTemplateId()).setCode("login")
+                .setStatus(CommonStatusEnum.ENABLE.getStatus()).setParams(List.of("code"));
+        when(smsTemplateService.getSmsTemplate(1L)).thenReturn(template);
         SmsClient smsClient = spy(SmsClient.class);
-        when(smsChannelService.getSmsClient(eq(message.getChannelId()))).thenReturn(smsClient);
+        when(smsChannelService.getVerificationClient(message.getChannelId(), channel)).thenReturn(smsClient);
         // mock SmsClient 的方法
-        SmsSendRespDTO sendResult = randomPojo(SmsSendRespDTO.class);
+        SmsSendRespDTO sendResult = randomPojo(SmsSendRespDTO.class).setSuccess(true);
         when(smsClient.sendSms(eq(message.getLogId()), eq(message.getMobile()), eq(message.getApiTemplateId()),
                 eq(message.getTemplateParams()))).thenReturn(sendResult);
 
         // 调用
         smsSendService.doSendSms(message);
         // 断言
-        verify(smsLogService).updateSmsSendResult(eq(message.getLogId()),
-                eq(sendResult.getSuccess()), eq(sendResult.getApiCode()),
-                eq(sendResult.getApiMsg()), eq(sendResult.getApiRequestId()), eq(sendResult.getSerialNo()));
+        verify(smsLogService).acceptVerification(message.getLogId(), 42L, message.getMobile(), "123456", sendResult);
+        sendResult.setSuccess(false);
+        smsSendService.doSendSms(message);
+        verify(smsLogService).updateSmsSendResult(message.getLogId(), false, sendResult.getApiCode(),
+                null, sendResult.getApiRequestId(), sendResult.getSerialNo());
+        template.setChannelCode(SmsChannelEnum.DEBUG_DING_TALK.getCode());
+        smsSendService.doSendSms(message);
+        pending.setCreateTime(LocalDateTime.now().minusHours(1));
+        smsSendService.doSendSms(message);
+        verify(smsClient, times(2)).sendSms(any(), any(), any(), any());
+        verify(smsLogService, times(1)).acceptVerification(any(), any(), any(), any(), any());
     }
 
     @Test

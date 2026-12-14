@@ -207,6 +207,7 @@ public class MemberUserServiceImpl implements MemberUserService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void resetUserPassword(AppMemberUserResetPasswordReqVO reqVO) {
         // 检验用户是否存在
         MemberUserDO user = validateUserExists(reqVO.getMobile());

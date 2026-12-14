@@ -93,8 +93,8 @@ public class SmsLogServiceImplTest extends BaseDbUnitTest {
         Boolean isSend = randomBoolean();
         SmsTemplateDO templateDO = randomPojo(SmsTemplateDO.class,
                 o -> o.setType(randomEle(SmsTemplateTypeEnum.values()).getType()));
-        String templateContent = randomString();
-        Map<String, Object> templateParams = randomTemplateParams();
+        String templateContent = "登录验证码 123456";
+        Map<String, Object> templateParams = Map.of("code", "123456", "op", "login");
         // mock 方法
 
         // 调用
@@ -112,8 +112,9 @@ public class SmsLogServiceImplTest extends BaseDbUnitTest {
         assertEquals(templateDO.getType(), logDO.getTemplateType());
         assertEquals(templateDO.getChannelId(), logDO.getChannelId());
         assertEquals(templateDO.getChannelCode(), logDO.getChannelCode());
-        assertEquals(templateContent, logDO.getTemplateContent());
-        assertEquals(templateParams, logDO.getTemplateParams());
+        assertEquals("登录验证码 ****", logDO.getTemplateContent());
+        assertEquals(Map.of("code", "****", "op", "login"), logDO.getTemplateParams());
+        assertEquals("123456", templateParams.get("code"));
         assertEquals(SmsReceiveStatusEnum.INIT.getStatus(), logDO.getReceiveStatus());
     }
 

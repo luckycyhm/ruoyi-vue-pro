@@ -77,6 +77,9 @@ public interface SmsChannelService {
      */
     SmsClient getSmsClient(Long id);
 
+    /** 从同一份已核对的启用配置构造验证码客户端，拒绝切换后的渠道和调试机器人。 */
+    SmsClient getVerificationClient(Long id, String expectedCode);
+
     /**
      * 获得短信客户端
      *

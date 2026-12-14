@@ -14,6 +14,7 @@ import org.apache.commons.lang3.Strings;
 import java.awt.*;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
+import java.security.SecureRandom;
 import java.util.Properties;
 
 /**
@@ -36,6 +37,24 @@ public class PictureWordCaptchaServiceImpl extends AbstractCaptchaService {
     private static final int WIDTH = 120;
     private static final int HEIGHT = 40;
     private static final int LINES = 10;
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private static String challengeKey(String token) {
+        return "picture-word:" + String.format(REDIS_CAPTCHA_KEY, token);
+    }
+
+    // 图片与拼图共用缓存服务，按挑战类型分开取值。并发请求至多一个取得答案。
+    private String take(String key) {
+        var cache = CaptchaServiceFactory.getCache(cacheType);
+        if (cache instanceof RedisCaptchaServiceImpl redis) {
+            return redis.take(key);
+        }
+        synchronized (cache) {
+            String value = cache.get(key);
+            if (value != null) cache.delete(key);
+            return value;
+        }
+    }
 
     @Override
     public void init(Properties config) {
@@ -54,11 +73,11 @@ public class PictureWordCaptchaServiceImpl extends AbstractCaptchaService {
 
     @Override
     public ResponseModel get(CaptchaVO captchaVO) {
-        String text = generateRandomText(LENGTH);
-        CaptchaVO imageData = getImageData(text);
-        // pointJson 不传到前端，只做后端校验，测试时放开
-//        imageData.setPointJson(text);
-        return ResponseModel.successData(imageData);
+        ResponseModel r = super.get(captchaVO);
+        if (!validatedReq(r)) {
+            return r;
+        }
+        return ResponseModel.successData(getImageData(generateRandomText(LENGTH)));
     }
 
     @Override
@@ -68,17 +87,12 @@ public class PictureWordCaptchaServiceImpl extends AbstractCaptchaService {
             return r;
         }
 
-        // 取出验证码
-        String codeKey = String.format(REDIS_CAPTCHA_KEY, captchaVO.getToken());
-        if (!CaptchaServiceFactory.getCache(cacheType).exists(codeKey)) {
+        String codeValue = take(challengeKey(captchaVO.getToken()));
+        if (codeValue == null) {
             return ResponseModel.errorMsg(RepCodeEnum.API_CAPTCHA_INVALID);
         }
-        // 正确的验证码
-        String codeValue = CaptchaServiceFactory.getCache(cacheType).get(codeKey);
         String code = getCodeByCodeValue(codeValue);
         String secretKey = getSecretKeyByCodeValue(codeValue);
-        // 验证码只用一次，即刻失效
-        CaptchaServiceFactory.getCache(cacheType).delete(codeKey);
 
         // 用户输入的验证码(CaptchaVO 中 没有预留字段，暂时用 pointJson 无需加解密)
         String userCode = captchaVO.getPointJson();
@@ -94,7 +108,7 @@ public class PictureWordCaptchaServiceImpl extends AbstractCaptchaService {
         } catch (Exception e) {
             logger.error("AES 加密失败", e);
             afterValidateFail(captchaVO);
-            return ResponseModel.errorMsg(e.getMessage());
+            return ResponseModel.errorMsg(RepCodeEnum.API_CAPTCHA_INVALID);
         }
         String secondKey = String.format(REDIS_SECOND_CAPTCHA_KEY, value);
         CaptchaServiceFactory.getCache(cacheType).set(secondKey, captchaVO.getToken(), EXPIRESIN_THREE);
@@ -111,14 +125,12 @@ public class PictureWordCaptchaServiceImpl extends AbstractCaptchaService {
         }
         try {
             String codeKey = String.format(REDIS_SECOND_CAPTCHA_KEY, captchaVO.getCaptchaVerification());
-            if (!CaptchaServiceFactory.getCache(cacheType).exists(codeKey)) {
+            if (take(codeKey) == null) {
                 return ResponseModel.errorMsg(RepCodeEnum.API_CAPTCHA_INVALID);
             }
-            // 二次校验取值后，即刻失效
-            CaptchaServiceFactory.getCache(cacheType).delete(codeKey);
         } catch (Exception e) {
             logger.error("验证码解析失败", e);
-            return ResponseModel.errorMsg(e.getMessage());
+            return ResponseModel.errorMsg(RepCodeEnum.API_CAPTCHA_INVALID);
         }
         return ResponseModel.success();
     }
@@ -171,9 +183,7 @@ public class PictureWordCaptchaServiceImpl extends AbstractCaptchaService {
 
         dataVO.setOriginalImageBase64(ImageUtils.getImageToBase64Str(image).replaceAll("\r|\n", ""));
         dataVO.setToken(RandomUtils.getUUID());
-//        dataVO.setSecretKey(secretKey);
-        // 将坐标信息存入 redis 中
-        String codeKey = String.format(REDIS_CAPTCHA_KEY, dataVO.getToken());
+        String codeKey = challengeKey(dataVO.getToken());
         CaptchaServiceFactory.getCache(cacheType).set(codeKey, getCodeValue(text, secretKey), EXPIRESIN_SECONDS);
         return dataVO;
     }
@@ -206,7 +216,11 @@ public class PictureWordCaptchaServiceImpl extends AbstractCaptchaService {
      * @return {@link String}
      */
     public static String generateRandomText(int length) {
-        return RandomUtil.randomString(CHARACTERS, length);
+        StringBuilder text = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            text.append(CHARACTERS.charAt(RANDOM.nextInt(CHARACTERS.length())));
+        }
+        return text.toString();
     }
 
 }

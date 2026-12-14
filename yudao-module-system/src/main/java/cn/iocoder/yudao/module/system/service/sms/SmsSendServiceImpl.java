@@ -1,7 +1,6 @@
 package cn.iocoder.yudao.module.system.service.sms;
 
 import cn.hutool.core.collection.CollUtil;
-import cn.hutool.core.exceptions.ExceptionUtil;
 import cn.hutool.core.lang.Assert;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.core.KeyValue;
@@ -11,7 +10,12 @@ import cn.iocoder.yudao.framework.datapermission.core.annotation.DataPermission;
 import cn.iocoder.yudao.module.system.framework.sms.core.client.SmsClient;
 import cn.iocoder.yudao.module.system.framework.sms.core.client.dto.SmsReceiveRespDTO;
 import cn.iocoder.yudao.module.system.framework.sms.core.client.dto.SmsSendRespDTO;
+import cn.iocoder.yudao.module.system.framework.sms.core.enums.SmsChannelEnum;
+import cn.iocoder.yudao.module.system.framework.sms.config.SmsCodeProperties;
+import cn.iocoder.yudao.module.system.enums.sms.SmsSendStatusEnum;
+import cn.iocoder.yudao.module.system.dal.mysql.sms.SmsCodeMapper;
 import cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsChannelDO;
+import cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsLogDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsTemplateDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.user.AdminUserDO;
 import cn.iocoder.yudao.module.system.mq.message.sms.SmsSendMessage;
@@ -23,8 +27,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import jakarta.annotation.Resource;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -49,6 +55,10 @@ public class SmsSendServiceImpl implements SmsSendService {
     private SmsTemplateService smsTemplateService;
     @Resource
     private SmsLogService smsLogService;
+    @Resource
+    private SmsCodeMapper smsCodeMapper;
+    @Resource
+    private SmsCodeProperties smsCodeProperties;
 
     @Resource
     private SmsProducer smsProducer;
@@ -80,6 +90,17 @@ public class SmsSendServiceImpl implements SmsSendService {
     @Override
     public Long sendSingleSms(String mobile, Long userId, Integer userType,
                               String templateCode, Map<String, Object> templateParams) {
+        return enqueue(mobile, userId, userType, templateCode, templateParams, null);
+    }
+
+    @Override
+    public void sendVerificationCode(String mobile, String templateCode, Long codeId, String code) {
+        if (codeId == null) throw exception(SMS_CODE_SEND_FAILURE);
+        enqueue(mobile, null, null, templateCode, Map.of("code", code), codeId);
+    }
+
+    private Long enqueue(String mobile, Long userId, Integer userType, String templateCode,
+                         Map<String, Object> templateParams, Long codeId) {
         // 校验短信模板是否合法
         SmsTemplateDO template = validateSmsTemplate(templateCode);
         // 校验短信渠道是否合法
@@ -93,13 +114,19 @@ public class SmsSendServiceImpl implements SmsSendService {
         // 创建发送日志。如果模板被禁用，则不发送短信，只记录日志
         Boolean isSend = CommonStatusEnum.ENABLE.getStatus().equals(template.getStatus())
                 && CommonStatusEnum.ENABLE.getStatus().equals(smsChannel.getStatus());
+        // 调试机器人或缺少验证码参数的模板不能作为身份验证通道。
+        if (codeId != null && (!isSend || SmsChannelEnum.DEBUG_DING_TALK.getCode().equals(smsChannel.getCode())
+                || !Objects.equals(smsChannel.getCode(), template.getChannelCode())
+                || newTemplateParams.stream().noneMatch(item -> "code".equals(item.getKey())))) {
+            throw exception(SMS_CODE_SEND_FAILURE);
+        }
         String content = smsTemplateService.formatSmsTemplateContent(template.getContent(), templateParams);
         Long sendLogId = smsLogService.createSmsLog(mobile, userId, userType, isSend, template, content, templateParams);
 
         // 发送 MQ 消息，异步执行发送短信
         if (isSend) {
             smsProducer.sendSmsSendMessage(sendLogId, mobile, template.getChannelId(),
-                    template.getApiTemplateId(), newTemplateParams);
+                    template.getApiTemplateId(), newTemplateParams, codeId);
         }
         return sendLogId;
     }
@@ -154,23 +181,63 @@ public class SmsSendServiceImpl implements SmsSendService {
         return mobile;
     }
 
+    private SmsClient verificationClient(SmsSendMessage message, SmsLogDO stored) {
+        var pending = smsCodeMapper.selectById(message.getCodeId());
+        if (pending == null || !message.getMobile().equals(pending.getMobile())
+                || !"".equals(pending.getCode()) || !Boolean.FALSE.equals(pending.getUsed())
+                || !pending.getCreateTime().plus(smsCodeProperties.getExpireTimes()).isAfter(LocalDateTime.now())) return null;
+        var last = smsCodeMapper.selectLastByMobile(pending.getMobile(), pending.getScene());
+        if (last == null || !pending.getId().equals(last.getId())) return null;
+
+        // 排队时的渠道和模板可能已停用或换绑，按入队日志核对，禁止旧消息流向其他渠道。
+        if (!message.getMobile().equals(stored.getMobile()) || !message.getChannelId().equals(stored.getChannelId())
+                || !message.getApiTemplateId().equals(stored.getApiTemplateId())) return null;
+        var template = smsTemplateService.getSmsTemplate(stored.getTemplateId());
+        if (template == null || !CommonStatusEnum.ENABLE.getStatus().equals(template.getStatus())
+                || !stored.getTemplateCode().equals(template.getCode()) || !stored.getChannelId().equals(template.getChannelId())
+                || !stored.getChannelCode().equals(template.getChannelCode())
+                || !message.getApiTemplateId().equals(template.getApiTemplateId())
+                || !template.getParams().equals(message.getTemplateParams().stream().map(KeyValue::getKey).toList())) return null;
+        return smsChannelService.getVerificationClient(stored.getChannelId(), stored.getChannelCode());
+    }
+
     @Override
     public void doSendSms(SmsSendMessage message) {
-        // 获得渠道对应的 SmsClient 客户端
-        SmsClient smsClient = smsChannelService.getSmsClient(message.getChannelId());
-        Assert.notNull(smsClient, "短信客户端({}) 不存在", message.getChannelId());
-        // 发送短信
+        SmsSendRespDTO response;
         try {
-            SmsSendRespDTO sendResponse = smsClient.sendSms(message.getLogId(), message.getMobile(),
+            SmsClient smsClient;
+            if (message.getCodeId() == null) {
+                smsClient = smsChannelService.getSmsClient(message.getChannelId());
+            } else {
+                var stored = smsLogService.getSmsLog(message.getLogId());
+                if (stored == null || !Objects.equals(SmsSendStatusEnum.INIT.getStatus(), stored.getSendStatus())) return;
+                smsClient = verificationClient(message, stored);
+            }
+            if (smsClient == null) {
+                smsLogService.updateSmsSendResult(message.getLogId(), false, "NOT_SENT", "申请或渠道已失效", null, null);
+                return;
+            }
+            response = smsClient.sendSms(message.getLogId(), message.getMobile(),
                     message.getApiTemplateId(), message.getTemplateParams());
-            smsLogService.updateSmsSendResult(message.getLogId(), sendResponse.getSuccess(),
-                    sendResponse.getApiCode(), sendResponse.getApiMsg(),
-                    sendResponse.getApiRequestId(), sendResponse.getSerialNo());
+            Assert.notNull(response);
         } catch (Throwable ex) {
-            log.error("[doSendSms][发送短信异常，日志编号({})]", message.getLogId(), ex);
+            // SDK 异常可能含签名请求、手机号和验证码，保留可定位的日志编号和错误类型。
+            if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+            log.error("[doSendSms][日志编号({}) 通道异常({})]", message.getLogId(), ex.getClass().getSimpleName());
             smsLogService.updateSmsSendResult(message.getLogId(), false,
-                    "EXCEPTION", ExceptionUtil.getRootCauseMessage(ex), null, null);
+                    "EXCEPTION", ex.getClass().getSimpleName(), null, null);
+            return;
         }
+        boolean accepted = Boolean.TRUE.equals(response.getSuccess());
+        if (accepted && message.getCodeId() != null) {
+            String code = message.getTemplateParams().stream().filter(item -> "code".equals(item.getKey()))
+                    .map(item -> String.valueOf(item.getValue())).findFirst().orElseThrow();
+            smsLogService.acceptVerification(message.getLogId(), message.getCodeId(), message.getMobile(), code, response);
+            return;
+        }
+        boolean sensitive = message.getTemplateParams().stream().anyMatch(item -> SmsLogServiceImpl.sensitive(item.getKey()));
+        smsLogService.updateSmsSendResult(message.getLogId(), accepted, response.getApiCode(),
+                sensitive ? null : response.getApiMsg(), response.getApiRequestId(), response.getSerialNo());
     }
 
     @Override

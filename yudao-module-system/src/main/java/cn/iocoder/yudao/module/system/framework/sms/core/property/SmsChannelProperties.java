@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.system.framework.sms.core.property;
 
 import cn.iocoder.yudao.module.system.framework.sms.core.enums.SmsChannelEnum;
 import lombok.Data;
+import lombok.ToString;
 import org.springframework.validation.annotation.Validated;
 
 import jakarta.validation.constraints.NotEmpty;
@@ -14,6 +15,7 @@ import jakarta.validation.constraints.NotNull;
  * @since 2021/1/25 17:01
  */
 @Data
+@ToString(onlyExplicitlyIncluded = true)
 @Validated
 public class SmsChannelProperties {
 
@@ -21,6 +23,7 @@ public class SmsChannelProperties {
      * 渠道编号
      */
     @NotNull(message = "短信渠道 ID 不能为空")
+    @ToString.Include
     private Long id;
     /**
      * 短信签名

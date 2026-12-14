@@ -27,15 +27,5 @@ public class SmsCodeProperties {
      */
     @NotNull(message = "每日发送最大数量不能为空")
     private Integer sendMaximumQuantityPerDay;
-    /**
-     * 验证码最小值
-     */
-    @NotNull(message = "验证码最小值不能为空")
-    private Integer beginCode;
-    /**
-     * 验证码最大值
-     */
-    @NotNull(message = "验证码最大值不能为空")
-    private Integer endCode;
 
 }

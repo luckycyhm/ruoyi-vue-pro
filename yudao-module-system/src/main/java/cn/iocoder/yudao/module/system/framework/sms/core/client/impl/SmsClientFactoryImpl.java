@@ -60,15 +60,13 @@ public class SmsClientFactoryImpl implements SmsClientFactory {
 
     @Override
     public SmsClient createOrUpdateSmsClient(SmsChannelProperties properties) {
-        AbstractSmsClient client = channelIdClients.get(properties.getId());
-        if (client == null) {
-            client = this.createSmsClient(properties);
-            client.init();
-            channelIdClients.put(client.getId(), client);
-        } else {
-            client.refresh(properties);
-        }
-        return client;
+        // 同一编号可以切换渠道类型，不能把新配置写进仍在发送中的旧客户端。
+        return channelIdClients.compute(properties.getId(), (id, current) -> {
+            if (current != null && properties.equals(current.properties)) return current;
+            AbstractSmsClient next = createSmsClient(properties);
+            next.init();
+            return next;
+        });
     }
 
     private AbstractSmsClient createSmsClient(SmsChannelProperties properties) {

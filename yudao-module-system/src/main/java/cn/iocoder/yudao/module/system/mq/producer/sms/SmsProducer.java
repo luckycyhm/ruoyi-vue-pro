@@ -30,10 +30,12 @@ public class SmsProducer {
      * @param channelId 渠道编号
      * @param apiTemplateId 短信模板编号
      * @param templateParams 短信模板参数
+     * @param codeId 发码申请编号，普通通知为空
      */
     public void sendSmsSendMessage(Long logId, String mobile,
-                                   Long channelId, String apiTemplateId, List<KeyValue<String, Object>> templateParams) {
-        SmsSendMessage message = new SmsSendMessage().setLogId(logId).setMobile(mobile);
+                                   Long channelId, String apiTemplateId, List<KeyValue<String, Object>> templateParams,
+                                   Long codeId) {
+        SmsSendMessage message = new SmsSendMessage().setLogId(logId).setMobile(mobile).setCodeId(codeId);
         message.setChannelId(channelId).setApiTemplateId(apiTemplateId).setTemplateParams(templateParams);
         applicationContext.publishEvent(message);
     }

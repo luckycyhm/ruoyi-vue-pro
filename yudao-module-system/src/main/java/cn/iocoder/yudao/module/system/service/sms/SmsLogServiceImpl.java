@@ -5,14 +5,19 @@ import cn.iocoder.yudao.module.system.controller.admin.sms.vo.log.SmsLogPageReqV
 import cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsLogDO;
 import cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsTemplateDO;
 import cn.iocoder.yudao.module.system.dal.mysql.sms.SmsLogMapper;
+import cn.iocoder.yudao.module.system.dal.mysql.sms.SmsCodeMapper;
+import cn.iocoder.yudao.module.system.framework.sms.core.client.dto.SmsSendRespDTO;
 import cn.iocoder.yudao.module.system.enums.sms.SmsReceiveStatusEnum;
 import cn.iocoder.yudao.module.system.enums.sms.SmsSendStatusEnum;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.annotation.Resource;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
@@ -27,6 +32,14 @@ public class SmsLogServiceImpl implements SmsLogService {
 
     @Resource
     private SmsLogMapper smsLogMapper;
+    @Resource
+    private SmsCodeMapper smsCodeMapper;
+
+    static boolean sensitive(String key) {
+        if (key == null) return false;
+        String name = key.toLowerCase(Locale.ROOT);
+        return name.contains("code") || name.contains("password") || name.contains("token");
+    }
 
     @Override
     public Long createSmsLog(String mobile, Long userId, Integer userType, Boolean isSend,
@@ -39,6 +52,17 @@ public class SmsLogServiceImpl implements SmsLogService {
         logBuilder.mobile(mobile).userId(userId).userType(userType);
         // 设置模板相关字段
         logBuilder.templateId(template.getId()).templateCode(template.getCode()).templateType(template.getType());
+        // 日志只保存脱敏副本。渠道仍使用原始、有序的模板参数。
+        if (templateParams != null) {
+            Map<String, Object> masked = new LinkedHashMap<>(templateParams);
+            for (var entry : templateParams.entrySet()) {
+                if (!sensitive(entry.getKey()) || entry.getValue() == null) continue;
+                masked.put(entry.getKey(), "****");
+                String value = entry.getValue().toString();
+                if (templateContent != null && !value.isEmpty()) templateContent = templateContent.replace(value, "****");
+            }
+            templateParams = masked;
+        }
         logBuilder.templateContent(templateContent).templateParams(templateParams)
                 .apiTemplateId(template.getApiTemplateId());
         // 设置渠道相关字段
@@ -57,10 +81,20 @@ public class SmsLogServiceImpl implements SmsLogService {
                                     String apiSendCode, String apiSendMsg,
                                     String apiRequestId, String apiSerialNo) {
         SmsSendStatusEnum sendStatus = success ? SmsSendStatusEnum.SUCCESS : SmsSendStatusEnum.FAILURE;
-        smsLogMapper.updateById(SmsLogDO.builder().id(id)
+        int updated = smsLogMapper.updateById(SmsLogDO.builder().id(id)
                 .sendStatus(sendStatus.getStatus()).sendTime(LocalDateTime.now())
                 .apiSendCode(apiSendCode).apiSendMsg(apiSendMsg)
                 .apiRequestId(apiRequestId).apiSerialNo(apiSerialNo).build());
+        if (updated != 1) throw new IllegalStateException("短信发送记录不存在");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void acceptVerification(Long id, Long codeId, String mobile, String code, SmsSendRespDTO receipt) {
+        if (smsCodeMapper.activate(codeId, mobile, code) != 1) {
+            throw new IllegalStateException("发码申请已失效");
+        }
+        updateSmsSendResult(id, true, receipt.getApiCode(), null, receipt.getApiRequestId(), receipt.getSerialNo());
     }
 
     @Override
@@ -68,12 +102,11 @@ public class SmsLogServiceImpl implements SmsLogService {
                                        String apiReceiveCode, String apiReceiveMsg) {
         SmsReceiveStatusEnum receiveStatus = Objects.equals(success, true) ?
                 SmsReceiveStatusEnum.SUCCESS : SmsReceiveStatusEnum.FAILURE;
-        if (id == null || id == 0) {
-            SmsLogDO log = smsLogMapper.selectByApiSerialNo(apiSerialNo);
-            if (log == null) {
-                return;
-            }
-            id = log.getId();
+        SmsLogDO stored = id == null || id == 0 ? smsLogMapper.selectByApiSerialNo(apiSerialNo) : smsLogMapper.selectById(id);
+        if (stored == null) return;
+        id = stored.getId();
+        if (stored.getTemplateParams() != null && stored.getTemplateParams().keySet().stream().anyMatch(SmsLogServiceImpl::sensitive)) {
+            apiReceiveMsg = null;
         }
         smsLogMapper.updateById(SmsLogDO.builder().id(id).receiveStatus(receiveStatus.getStatus())
                 .receiveTime(receiveTime).apiReceiveCode(apiReceiveCode).apiReceiveMsg(apiReceiveMsg).build());

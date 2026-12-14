@@ -41,6 +41,10 @@ public class RedisCaptchaServiceImpl implements CaptchaCacheService {
         return stringRedisTemplate.opsForValue().get(key);
     }
 
+    public String take(String key) {
+        return stringRedisTemplate.opsForValue().getAndDelete(key);
+    }
+
     @Override
     public Long increment(String key, long val) {
         return stringRedisTemplate.opsForValue().increment(key,val);

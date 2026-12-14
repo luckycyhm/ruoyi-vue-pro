@@ -2,7 +2,7 @@ package cn.iocoder.yudao.module.system.service.sms;
 
 import cn.hutool.core.date.LocalDateTimeUtil;
 import cn.hutool.core.lang.Assert;
-import cn.hutool.core.map.MapUtil;
+import cn.hutool.crypto.digest.DigestUtil;
 import cn.iocoder.yudao.module.system.api.sms.dto.code.SmsCodeSendReqDTO;
 import cn.iocoder.yudao.module.system.api.sms.dto.code.SmsCodeUseReqDTO;
 import cn.iocoder.yudao.module.system.api.sms.dto.code.SmsCodeValidateReqDTO;
@@ -10,13 +10,21 @@ import cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsCodeDO;
 import cn.iocoder.yudao.module.system.dal.mysql.sms.SmsCodeMapper;
 import cn.iocoder.yudao.module.system.enums.sms.SmsSceneEnum;
 import cn.iocoder.yudao.module.system.framework.sms.config.SmsCodeProperties;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.validation.annotation.Validated;
 
 import jakarta.annotation.Resource;
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
-import static cn.hutool.core.util.RandomUtil.randomInt;
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.framework.common.util.date.DateUtils.isToday;
 import static cn.iocoder.yudao.module.system.enums.ErrorCodeConstants.*;
@@ -30,6 +38,14 @@ import static cn.iocoder.yudao.module.system.enums.ErrorCodeConstants.*;
 @Validated
 public class SmsCodeServiceImpl implements SmsCodeService {
 
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final DefaultRedisScript<Long> RELEASE_INTERVAL = new DefaultRedisScript<>(
+            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+            Long.class);
+
+    @Resource
+    private StringRedisTemplate stringRedisTemplate;
+
     @Resource
     private SmsCodeProperties smsCodeProperties;
 
@@ -40,19 +56,18 @@ public class SmsCodeServiceImpl implements SmsCodeService {
     private SmsSendService smsSendService;
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void sendSmsCode(SmsCodeSendReqDTO reqDTO) {
         SmsSceneEnum sceneEnum = SmsSceneEnum.getCodeByScene(reqDTO.getScene());
         Assert.notNull(sceneEnum, "验证码场景({}) 查找不到配置", reqDTO.getScene());
-        // 创建验证码
-        String code = createSmsCode(reqDTO.getMobile(), reqDTO.getScene(), reqDTO.getCreateIp());
-        // 发送验证码
-        smsSendService.sendSingleSms(reqDTO.getMobile(), null, null,
-                sceneEnum.getTemplateCode(), MapUtil.of("code", code));
+        SmsCodeDO pending = reserve(reqDTO.getMobile(), reqDTO.getScene(), reqDTO.getCreateIp());
+        String code = Integer.toString(100_000 + RANDOM.nextInt(900_000));
+        smsSendService.sendVerificationCode(pending.getMobile(), sceneEnum.getTemplateCode(), pending.getId(), code);
     }
 
-    private String createSmsCode(String mobile, Integer scene, String ip) {
+    private SmsCodeDO reserve(String mobile, Integer scene, String ip) {
         // 校验是否可以发送验证码，不用筛选场景
-        SmsCodeDO lastSmsCode = smsCodeMapper.selectLastByMobile(mobile, null, null);
+        SmsCodeDO lastSmsCode = smsCodeMapper.selectLastByMobile(mobile, null);
         if (lastSmsCode != null) {
             if (LocalDateTimeUtil.between(lastSmsCode.getCreateTime(), LocalDateTime.now()).toMillis()
                     < smsCodeProperties.getSendFrequency().toMillis()) { // 发送过于频繁
@@ -62,27 +77,45 @@ public class SmsCodeServiceImpl implements SmsCodeService {
                     lastSmsCode.getTodayIndex() >= smsCodeProperties.getSendMaximumQuantityPerDay()) { // 超过当天发送的上限。
                 throw exception(SMS_CODE_EXCEED_SEND_MAXIMUM_QUANTITY_PER_DAY);
             }
-            // TODO 芋艿：提升，每个 IP 每天可发送数量
-            // TODO 芋艿：提升，每个 IP 每小时可发送数量
         }
 
-        // 创建验证码记录
-        String code = String.format("%0" + smsCodeProperties.getEndCode().toString().length() + "d",
-                randomInt(smsCodeProperties.getBeginCode(), smsCodeProperties.getEndCode() + 1));
-        SmsCodeDO newSmsCode = SmsCodeDO.builder().mobile(mobile).code(code).scene(scene)
+        // 首次发码还没有可加锁的记录，多个实例共用同一手机号的发送间隔。
+        String key = "sms:interval:" + DigestUtil.sha256Hex(mobile);
+        String owner = UUID.randomUUID().toString();
+        Boolean allowed;
+        try {
+            allowed = stringRedisTemplate.opsForValue().setIfAbsent(key, owner,
+                    smsCodeProperties.getSendFrequency().toMillis(), TimeUnit.MILLISECONDS);
+        } catch (RuntimeException unavailable) {
+            throw exception(SMS_CODE_SEND_FAILURE);
+        }
+        if (allowed == null) throw exception(SMS_CODE_SEND_FAILURE);
+        if (!allowed) throw exception(SMS_CODE_SEND_TOO_FAST);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) {
+                    // 只解除本次申请的间隔，旧事务不得删除新申请的键。
+                    stringRedisTemplate.execute(RELEASE_INTERVAL, List.of(key), owner);
+                }
+            }
+        });
+
+        // 申请立即计入限额，排队或发送失败的记录没有可校验的值。
+        SmsCodeDO newSmsCode = SmsCodeDO.builder().mobile(mobile).code("").scene(scene)
                 .todayIndex(lastSmsCode != null && isToday(lastSmsCode.getCreateTime()) ? lastSmsCode.getTodayIndex() + 1 : 1)
                 .createIp(ip).used(false).build();
         smsCodeMapper.insert(newSmsCode);
-        return code;
+        return newSmsCode;
     }
 
     @Override
     public void useSmsCode(SmsCodeUseReqDTO reqDTO) {
         // 检测验证码是否有效
         SmsCodeDO lastSmsCode = validateSmsCode0(reqDTO.getMobile(), reqDTO.getCode(), reqDTO.getScene());
-        // 使用验证码
-        smsCodeMapper.updateById(SmsCodeDO.builder().id(lastSmsCode.getId())
-                .used(true).usedTime(LocalDateTime.now()).usedIp(reqDTO.getUsedIp()).build());
+        if (smsCodeMapper.consume(lastSmsCode, reqDTO.getUsedIp()) != 1) {
+            throw exception(SMS_CODE_USED);
+        }
     }
 
     @Override
@@ -91,10 +124,10 @@ public class SmsCodeServiceImpl implements SmsCodeService {
     }
 
     private SmsCodeDO validateSmsCode0(String mobile, String code, Integer scene) {
-        // 校验验证码
-        SmsCodeDO lastSmsCode = smsCodeMapper.selectLastByMobile(mobile, code, scene);
-        // 若验证码不存在，抛出异常
-        if (lastSmsCode == null) {
+        // 不按输入的验证码查历史记录，同一手机号和场景仅最新一笔可能有效。
+        if (code == null || !code.matches("[0-9]{6}")) throw exception(SMS_CODE_NOT_FOUND);
+        SmsCodeDO lastSmsCode = smsCodeMapper.selectLastByMobile(mobile, scene);
+        if (lastSmsCode == null || !code.equals(lastSmsCode.getCode())) {
             throw exception(SMS_CODE_NOT_FOUND);
         }
         // 超过时间

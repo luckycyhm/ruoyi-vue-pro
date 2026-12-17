@@ -28,6 +28,7 @@ import cn.iocoder.yudao.module.system.enums.logger.LoginLogTypeEnum;
 import cn.iocoder.yudao.module.system.enums.logger.LoginResultEnum;
 import cn.iocoder.yudao.module.system.enums.oauth2.OAuth2ClientConstants;
 import cn.iocoder.yudao.module.system.enums.sms.SmsSceneEnum;
+import cn.iocoder.yudao.module.system.framework.captcha.core.SmsPuzzleVerifier;
 import cn.iocoder.yudao.module.system.enums.social.SocialTypeEnum;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -59,6 +60,8 @@ public class MemberAuthServiceImpl implements MemberAuthService {
     private PasswordEncoder passwordEncoder;
     @Resource
     private SmsCodeApi smsCodeApi;
+    @Resource
+    private SmsPuzzleVerifier smsPuzzleVerifier;
     @Resource
     private LoginLogApi loginLogApi;
     @Resource
@@ -272,6 +275,7 @@ public class MemberAuthServiceImpl implements MemberAuthService {
 
     @Override
     public void sendSmsCode(Long userId, AppAuthSmsSendReqVO reqVO) {
+        smsPuzzleVerifier.verify(reqVO.getCaptchaVerification());
         // 情况 1：如果是修改手机场景，需要校验新手机号是否已经注册，说明不能使用该手机了
         if (Objects.equals(reqVO.getScene(), SmsSceneEnum.MEMBER_UPDATE_MOBILE.getScene())) {
             MemberUserDO user = userService.getUserByMobile(reqVO.getMobile());

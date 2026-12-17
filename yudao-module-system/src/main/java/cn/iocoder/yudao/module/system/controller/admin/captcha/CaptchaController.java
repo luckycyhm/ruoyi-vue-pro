@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.system.controller.admin.captcha;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.util.servlet.ServletUtils;
 import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
+import com.anji.captcha.model.common.RepCodeEnum;
 import com.anji.captcha.model.common.ResponseModel;
 import com.anji.captcha.model.vo.CaptchaVO;
 import com.anji.captcha.service.CaptchaService;
@@ -29,7 +30,9 @@ public class CaptchaController {
     @PermitAll
     @TenantIgnore
     public ResponseModel get(@RequestBody CaptchaVO data, HttpServletRequest request) {
-        assert request.getRemoteHost() != null;
+        if (!"blockPuzzle".equals(data.getCaptchaType())) {
+            return ResponseModel.errorMsg(RepCodeEnum.API_CAPTCHA_INVALID);
+        }
         data.setBrowserInfo(getRemoteId(request));
         return captchaService.get(data);
     }
@@ -39,6 +42,9 @@ public class CaptchaController {
     @PermitAll
     @TenantIgnore
     public ResponseModel check(@RequestBody CaptchaVO data, HttpServletRequest request) {
+        if (!"blockPuzzle".equals(data.getCaptchaType())) {
+            return ResponseModel.errorMsg(RepCodeEnum.API_CAPTCHA_INVALID);
+        }
         data.setBrowserInfo(getRemoteId(request));
         return captchaService.check(data);
     }

@@ -24,6 +24,7 @@ import cn.iocoder.yudao.module.system.service.oauth2.OAuth2TokenService;
 import cn.iocoder.yudao.module.system.service.social.SocialUserService;
 import cn.iocoder.yudao.module.system.service.user.AdminUserService;
 import com.anji.captcha.model.common.ResponseModel;
+import cn.iocoder.yudao.module.system.framework.captcha.core.SmsPuzzleVerifier;
 import com.anji.captcha.service.CaptchaService;
 import jakarta.annotation.Resource;
 import jakarta.validation.Validation;
@@ -56,6 +57,8 @@ public class AdminAuthServiceImplTest extends BaseDbUnitTest {
     private AdminAuthQrcodeService authQrcodeService;
     @MockitoBean
     private CaptchaService captchaService;
+    @MockitoBean
+    private SmsPuzzleVerifier smsPuzzleVerifier;
     @MockitoBean
     private LoginLogService loginLogService;
     @MockitoBean
@@ -199,12 +202,15 @@ public class AdminAuthServiceImplTest extends BaseDbUnitTest {
         String mobile = randomString();
         Integer scene = SmsSceneEnum.ADMIN_MEMBER_LOGIN.getScene();
         AuthSmsSendReqVO reqVO = new AuthSmsSendReqVO(mobile, scene);
+        reqVO.setCaptchaVerification(randomString());
+        authService.setCaptchaEnable(false);
         // mock 方法（用户信息）
         AdminUserDO user = randomPojo(AdminUserDO.class);
         when(userService.getUserByMobile(eq(mobile))).thenReturn(user);
 
         // 调用
         authService.sendSmsCode(reqVO);
+        verify(smsPuzzleVerifier).verify(reqVO.getCaptchaVerification());
         // 断言
         verify(smsCodeApi).sendSmsCode(argThat(sendReqDTO -> {
             assertEquals(mobile, sendReqDTO.getMobile());

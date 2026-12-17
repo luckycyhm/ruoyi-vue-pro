@@ -6,6 +6,7 @@ import lombok.SneakyThrows;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
 import org.lionsoul.ip2region.xdb.Searcher;
+import org.lionsoul.ip2region.xdb.Version;
 
 /**
  * IP 工具类
@@ -31,10 +32,9 @@ public class IPUtils {
      * 初始化
      */
     private static void init() {
-        try {
+        try (var stream = ResourceUtil.getStream("ip2region.xdb")) {
             long now = System.currentTimeMillis();
-            byte[] bytes = ResourceUtil.readBytes("ip2region.xdb");
-            SEARCHER = Searcher.newWithBuffer(bytes);
+            SEARCHER = Searcher.newWithBuffer(Version.IPv4, Searcher.loadContentFromInputStream(stream));
             log.info("启动加载 IPUtils 成功，耗时 ({}) 毫秒", System.currentTimeMillis() - now);
         } catch (Exception e) {
             throw new RuntimeException("IPUtils 初始化失败", e);
@@ -55,12 +55,17 @@ public class IPUtils {
     /**
      * 查询 IP 对应的地区编号
      *
-     * @param ip IP 地址的时间戳，格式参考{@link Searcher#checkIP(String)} 的返回
+     * @param ip 网络字节序的无符号 IPv4 地址
      * @return 地区编号
      */
     @SneakyThrows
     public static Integer getAreaId(long ip) {
-        return Integer.parseInt(SEARCHER.search(ip));
+        if (ip < 0 || ip > 0xffff_ffffL) {
+            throw new IllegalArgumentException("IPv4 地址超出范围");
+        }
+        return Integer.parseInt(SEARCHER.search(new byte[] {
+                (byte) (ip >>> 24), (byte) (ip >>> 16), (byte) (ip >>> 8), (byte) ip
+        }));
     }
 
     /**
@@ -76,7 +81,7 @@ public class IPUtils {
     /**
      * 查询 IP 对应的地区
      *
-     * @param ip IP 地址的时间戳，格式参考{@link Searcher#checkIP(String)} 的返回
+     * @param ip 网络字节序的无符号 IPv4 地址
      * @return 地区
      */
     public static Area getArea(long ip) {

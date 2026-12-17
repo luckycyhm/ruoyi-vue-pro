@@ -71,7 +71,6 @@
         <dependency>
             <groupId>com.alipay.sdk</groupId>
             <artifactId>alipay-sdk-java</artifactId>
-            <version>4.40.607.ALL</version>
         </dependency>
         <dependency>
             <groupId>com.github.binarywang</groupId>

@@ -2,7 +2,7 @@ package cn.iocoder.yudao.framework.ip.core.utils;
 
 import cn.iocoder.yudao.framework.ip.core.Area;
 import org.junit.jupiter.api.Test;
-import org.lionsoul.ip2region.xdb.Searcher;
+import cn.hutool.core.net.NetUtil;
 
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -24,7 +24,7 @@ public class IPUtilsTest {
     @Test
     public void testGetAreaId_long() throws Exception {
         // 120.203.123.0|120.203.133.255|360900
-        long ip = Searcher.checkIP("120.203.123.250");
+        long ip = NetUtil.ipv4ToLong("120.203.123.250");
         Integer areaId = IPUtils.getAreaId(ip);
         assertEquals(360900, areaId);
     }
@@ -39,7 +39,7 @@ public class IPUtilsTest {
     @Test
     public void testGetArea_long() throws Exception {
         // 120.203.123.0|120.203.133.255|360900
-        long ip = Searcher.checkIP("120.203.123.252");
+        long ip = NetUtil.ipv4ToLong("120.203.123.252");
         Area area = IPUtils.getArea(ip);
         assertEquals("宜春市", area.getName());
     }
